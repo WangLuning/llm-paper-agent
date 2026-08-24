@@ -1,0 +1,58 @@
+from paper_agent.filtering.classifier import classify_paper
+
+
+def test_classify_paper_returns_valid_result(monkeypatch):
+    expected = {
+        "relevant": True,
+        "topics": ["LLM", "agents"],
+        "reason": "Relevant to LLM agents.",
+    }
+
+    def fake_call_ollama(prompt):
+        return expected
+
+    monkeypatch.setattr(
+        "paper_agent.filtering.classifier.call_ollama",
+        fake_call_ollama,
+    )
+
+    paper = {
+        "arxiv_id": "test.1234",
+        "title": "LLM Agents",
+        "summary": "A paper about LLM agents.",
+        "published": "2026-08-23",
+    }
+
+    result = classify_paper(paper)
+
+    assert result["relevant"] is True
+    assert result["topics"] == ["LLM", "agents"]
+    assert result["reason"] == "Relevant to LLM agents."
+
+
+def test_classify_paper_rejects_invalid_result(monkeypatch):
+    def fake_call_ollama(prompt):
+        return {
+            "relevant": True,
+        }
+
+    monkeypatch.setattr(
+        "paper_agent.filtering.classifier.call_ollama",
+        fake_call_ollama,
+    )
+
+    paper = {
+        "arxiv_id": "test.1234",
+        "title": "Test",
+        "summary": "Test paper.",
+        "published": "2026-08-23",
+    }
+
+    try:
+        classify_paper(paper)
+    except (ValueError, KeyError):
+        pass
+    else:
+        raise AssertionError(
+            "Expected invalid classifier result to raise an error"
+        )

@@ -41,6 +41,162 @@ def call_ollama(prompt):
     )
 
 
+def normalize_analysis(result):
+    """
+    Convert slightly different Qwen output formats
+    into the standard analysis schema used by the database.
+    """
+
+    if not isinstance(result, dict):
+        raise ValueError(
+            "Qwen returned a non-dictionary result"
+        )
+
+    # ---------------------------------------------------------
+    # summary
+    # ---------------------------------------------------------
+
+    summary = result.get(
+        "summary",
+        ""
+    )
+
+    # ---------------------------------------------------------
+    # key_idea
+    # ---------------------------------------------------------
+
+    key_idea = result.get(
+        "key_idea"
+    )
+
+    if key_idea is None:
+        key_idea = result.get(
+            "key_ideas"
+        )
+
+    if isinstance(key_idea, list):
+        key_idea = "; ".join(
+            str(item)
+            for item in key_idea
+        )
+
+    if key_idea is None:
+        key_idea = ""
+
+    # ---------------------------------------------------------
+    # novelty
+    # ---------------------------------------------------------
+
+    novelty = result.get(
+        "novelty",
+        ""
+    )
+
+    if isinstance(novelty, list):
+        novelty = "; ".join(
+            str(item)
+            for item in novelty
+        )
+
+    # ---------------------------------------------------------
+    # results
+    # ---------------------------------------------------------
+
+    results = result.get(
+        "results",
+        ""
+    )
+
+    if isinstance(results, dict):
+        results = json.dumps(
+            results,
+            ensure_ascii=False
+        )
+
+    # ---------------------------------------------------------
+    # limitations
+    # ---------------------------------------------------------
+
+    limitations = result.get(
+        "limitations",
+        ""
+    )
+
+    if isinstance(limitations, list):
+        limitations = "; ".join(
+            str(item)
+            for item in limitations
+        )
+
+    # ---------------------------------------------------------
+    # importance
+    # ---------------------------------------------------------
+
+    importance = result.get(
+        "importance"
+    )
+
+    if importance is None:
+        importance = result.get(
+            "importance_rating"
+        )
+
+    try:
+        importance = int(
+            importance
+        )
+    except (
+        TypeError,
+        ValueError
+    ):
+        importance = 3
+
+    importance = max(
+        1,
+        min(5, importance)
+    )
+
+    # ---------------------------------------------------------
+    # Build normalized result
+    # ---------------------------------------------------------
+
+    normalized = {
+        "summary": str(summary),
+        "key_idea": str(key_idea),
+        "novelty": str(novelty),
+        "results": str(results),
+        "limitations": str(limitations),
+        "importance": importance,
+    }
+
+    # ---------------------------------------------------------
+    # Only reject if genuinely unusable
+    # ---------------------------------------------------------
+
+    missing = []
+
+    for field in [
+        "summary",
+        "key_idea",
+        "novelty",
+        "results",
+        "limitations",
+    ]:
+        if not normalized[field].strip():
+            missing.append(field)
+
+    if missing:
+        print("  [DEBUG] Raw Qwen response:")
+        print(result)
+
+        raise ValueError(
+            f"Qwen response still missing usable fields: "
+            f"{missing}"
+        )
+
+    return normalized
+
+
 def analyze_paper(paper, full_text):
     interests = ", ".join(
         RESEARCH_INTERESTS.keys()
@@ -82,7 +238,9 @@ Paper title:
 Full paper text:
 {full_text}
 
-Return ONLY valid JSON:
+Return ONLY valid JSON.
+
+Use exactly these field names:
 
 {{
   "summary": "A concise but accurate explanation of the paper.",
@@ -93,44 +251,16 @@ Return ONLY valid JSON:
   "importance": 4
 }}
 
-Importance:
+IMPORTANT:
 
-1 = low relevance to the user's research interests
-2 = limited relevance
-3 = useful or interesting
-4 = important
-5 = highly relevant or potentially significant
-
-Do not invent information.
-Base your analysis on the paper text.
+- Use "key_idea", not "key_ideas".
+- Use "importance", not "importance_rating".
+- Keep all six fields.
+- "importance" must be an integer from 1 to 5.
+- Do not invent information.
+- Base your analysis on the paper text.
 """
 
     result = call_ollama(prompt)
 
-    if not isinstance(result, dict):
-        raise ValueError(
-            "Qwen returned a non-dictionary result"
-        )
-
-    required_fields = [
-        "summary",
-        "key_idea",
-        "novelty",
-        "results",
-        "limitations",
-        "importance",
-    ]
-
-    missing_fields = [
-        field
-        for field in required_fields
-        if field not in result
-    ]
-
-    if missing_fields:
-        raise ValueError(
-            f"Qwen response missing fields: "
-            f"{missing_fields}"
-        )
-
-    return result
+    return normalize_analysis(result)

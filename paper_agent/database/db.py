@@ -177,24 +177,33 @@ def get_analysis(connection, arxiv_id):
     if row is None:
         return None
 
-    # Only the current analysis version counts
-    # as a completed full-paper analysis.
+    # Only version 2 counts as a completed
+    # full-paper analysis.
     if row[6] != ANALYSIS_VERSION:
         return None
 
-    def decode(value):
-        try:
-            return json.loads(value)
-        except (json.JSONDecodeError, TypeError):
-            return value
+    # Only treat complete and valid analyses as cached.
+    if not row[0].strip():
+        return None
+
+    if not row[1].strip():
+        return None
+
+    try:
+        importance = int(row[5])
+    except (TypeError, ValueError):
+        return None
+
+    if not 1 <= importance <= 5:
+        return None
 
     return {
-        "summary": decode(row[0]),
-        "key_idea": decode(row[1]),
-        "novelty": decode(row[2]),
-        "results": decode(row[3]),
-        "limitations": decode(row[4]),
-        "importance": decode(row[5]),
+        "summary": row[0],
+        "key_idea": row[1],
+        "novelty": row[2],
+        "results": row[3],
+        "limitations": row[4],
+        "importance": importance,
         "analysis_version": row[6],
     }
 
@@ -256,9 +265,7 @@ def save_analysis(
             make_db_value(
                 analysis.get("limitations", "")
             ),
-            make_db_value(
-                analysis.get("importance", 3)
-            ),
+            int(analysis.get("importance", 3)),
             ANALYSIS_VERSION,
         )
     )

@@ -1,0 +1,321 @@
+from paper_agent.config import (
+    ANALYST_MODEL,
+    CLASSIFIER_MODEL,
+    MAX_DIRECT_TOKENS,
+)
+
+from paper_agent.sources.arxiv import fetch_arxiv
+
+from paper_agent.filtering.classifier import classify_paper
+
+from paper_agent.pdf.processor import (
+    download_pdf,
+    extract_pdf_text,
+    count_tokens,
+)
+
+from paper_agent.analysis.analyst import analyze_paper
+
+from paper_agent.database.db import (
+    get_connection,
+    init_database,
+    save_paper,
+    get_classification,
+    save_classification,
+    get_analysis,
+    save_analysis,
+)
+
+
+def main():
+    connection = get_connection()
+
+    init_database(connection)
+
+    papers = fetch_arxiv()
+
+    print()
+    print(f"Found {len(papers)} candidate papers")
+    print(f"Classifier: {CLASSIFIER_MODEL}")
+    print(f"Analyst: {ANALYST_MODEL}")
+    print()
+
+    relevant_papers = []
+
+    cached_classifications = 0
+    new_classifications = 0
+
+    cached_analyses = 0
+    new_analyses = 0
+
+    # ---------------------------------------------------------
+    # Classification
+    # ---------------------------------------------------------
+
+    for index, paper in enumerate(papers, 1):
+
+        save_paper(connection, paper)
+
+        classification = get_classification(
+            connection,
+            paper["arxiv_id"]
+        )
+
+        if classification is not None:
+
+            cached_classifications += 1
+
+            print(
+                f"[{index}/{len(papers)}] "
+                f"[CLASSIFIED] {paper['title']}"
+            )
+
+        else:
+
+            new_classifications += 1
+
+            print(
+                f"[{index}/{len(papers)}] "
+                f"[4B] Classifying: {paper['title']}"
+            )
+
+            try:
+                classification = classify_paper(
+                    paper
+                )
+
+                save_classification(
+                    connection,
+                    paper["arxiv_id"],
+                    classification
+                )
+
+            except Exception as error:
+
+                print(
+                    f"  [ERROR] Classification failed: "
+                    f"{error}"
+                )
+
+                continue
+
+        if not classification.get(
+            "relevant",
+            False
+        ):
+            print("  [NO] Not relevant")
+            continue
+
+        print("  [YES] LLM relevant")
+
+        relevant_papers.append(paper)
+
+    # ---------------------------------------------------------
+    # Classification summary
+    # ---------------------------------------------------------
+
+    print()
+    print("=" * 80)
+    print("Classification complete")
+    print("=" * 80)
+
+    print(
+        f"Candidate papers: {len(papers)}"
+    )
+
+    print(
+        f"Cached classifications: "
+        f"{cached_classifications}"
+    )
+
+    print(
+        f"New classifications: "
+        f"{new_classifications}"
+    )
+
+    print(
+        f"LLM-related papers: "
+        f"{len(relevant_papers)}"
+    )
+
+    # ---------------------------------------------------------
+    # Analysis
+    # ---------------------------------------------------------
+
+    print()
+    print("=" * 80)
+    print("Starting 8B analysis")
+    print("=" * 80)
+    print()
+
+    for index, paper in enumerate(
+        relevant_papers,
+        1
+    ):
+
+        analysis = get_analysis(
+            connection,
+            paper["arxiv_id"]
+        )
+
+        if analysis is not None:
+
+            cached_analyses += 1
+
+            print(
+                f"[{index}/{len(relevant_papers)}] "
+                f"[8B CACHED] {paper['title']}"
+            )
+
+            continue
+
+        new_analyses += 1
+
+        print(
+            f"[{index}/{len(relevant_papers)}] "
+            f"[8B] Analyzing: {paper['title']}"
+        )
+
+        # Download PDF
+        pdf_path = download_pdf(
+            paper["arxiv_id"]
+        )
+
+        if pdf_path is None:
+
+            print(
+                "  [SKIP] Could not download PDF"
+            )
+
+            continue
+
+        # Extract PDF text
+        try:
+
+            full_text = extract_pdf_text(
+                pdf_path
+            )
+
+        except Exception as error:
+
+            print(
+                f"  [ERROR] PDF extraction failed: "
+                f"{error}"
+            )
+
+            continue
+
+        if not full_text.strip():
+
+            print(
+                "  [ERROR] PDF contains no "
+                "extractable text"
+            )
+
+            continue
+
+        print(
+            f"  Extracted "
+            f"{len(full_text):,} characters"
+        )
+
+        token_count = count_tokens(
+            full_text
+        )
+
+        print(
+            f"  Estimated tokens: "
+            f"{token_count:,}"
+        )
+
+        if token_count <= MAX_DIRECT_TOKENS:
+
+            print(
+                "  [DIRECT] Paper fits within token limit"
+            )
+
+        else:
+
+            print(
+                "  [LONG] Paper requires chunking"
+            )
+
+        # Analyze with Qwen 8B
+        max_attempts = 2
+        analysis = None
+
+        for attempt in range(
+            1,
+            max_attempts + 1
+        ):
+
+            try:
+
+                analysis = analyze_paper(
+                    paper,
+                    full_text
+                )
+
+                save_analysis(
+                    connection,
+                    paper["arxiv_id"],
+                    analysis
+                )
+
+                print(
+                    f"  [DONE] Importance: "
+                    f"{analysis.get('importance', 3)}/5"
+                )
+
+                break
+
+            except Exception as error:
+
+                if attempt < max_attempts:
+
+                    print(
+                        f"  [WARN] Analysis failed: "
+                        f"{error}"
+                    )
+
+                    print(
+                        "  Retrying..."
+                    )
+
+                else:
+
+                    print(
+                        f"  [ERROR] Analysis failed "
+                        f"after {max_attempts} attempts: "
+                        f"{error}"
+                    )
+
+    # ---------------------------------------------------------
+    # Analysis summary
+    # ---------------------------------------------------------
+
+    print()
+    print("=" * 80)
+    print("Analysis complete")
+    print("=" * 80)
+
+    print(
+        f"Relevant papers: "
+        f"{len(relevant_papers)}"
+    )
+
+    print(
+        f"Cached analyses: "
+        f"{cached_analyses}"
+    )
+
+    print(
+        f"New analyses: "
+        f"{new_analyses}"
+    )
+
+    connection.close()
+
+
+if __name__ == "__main__":
+    main()

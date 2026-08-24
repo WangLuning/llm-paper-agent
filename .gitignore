@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+
+papers.db
+papers_backup.db
+
+pdfs/
+reports/
+
+legacy/

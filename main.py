@@ -15,6 +15,8 @@ from paper_agent.pdf.processor import (
 )
 
 from paper_agent.analysis.analyst import analyze_paper
+from paper_agent.reporting.report import generate_report
+from paper_agent.reporting.translator import translate_analysis
 
 from paper_agent.database.db import (
     get_connection,
@@ -25,6 +27,9 @@ from paper_agent.database.db import (
     get_analysis,
     save_analysis,
 )
+
+from paper_agent.ranking.ranker import rank_papers
+from paper_agent.reporting.report import generate_report
 
 
 def main():
@@ -312,6 +317,142 @@ def main():
     print(
         f"New analyses: "
         f"{new_analyses}"
+    )
+
+    # ---------------------------------------------------------
+    # Ranking
+    # ---------------------------------------------------------
+
+    print()
+    print("=" * 80)
+    print("Ranking papers")
+    print("=" * 80)
+    print()
+
+    rankable_papers = []
+
+    for paper in relevant_papers:
+
+        analysis = get_analysis(
+            connection,
+            paper["arxiv_id"]
+        )
+
+        classification = get_classification(
+            connection,
+            paper["arxiv_id"]
+        )
+
+        if analysis is None:
+            print(
+                f"[SKIP] No analysis: "
+                f"{paper['title']}"
+            )
+            continue
+
+        if classification is None:
+            print(
+                f"[SKIP] No classification: "
+                f"{paper['title']}"
+            )
+            continue
+
+        rankable_papers.append(
+            {
+                **paper,
+                "analysis": analysis,
+                "classification": classification,
+            }
+        )
+
+    ranked_papers = rank_papers(
+        rankable_papers
+    )
+
+    print(
+        f"Ranked papers: "
+        f"{len(ranked_papers)}"
+    )
+
+
+    # ---------------------------------------------------------
+    # English report
+    # ---------------------------------------------------------
+
+    english_report = generate_report(
+        ranked_papers,
+        language="en",
+    )
+
+    print(
+        f"[DONE] English report: "
+        f"{english_report}"
+    )
+
+    # ---------------------------------------------------------
+    # Chinese translation
+    # ---------------------------------------------------------
+
+    print()
+    print(
+        "Translating analyses for "
+        "Chinese report..."
+    )
+
+    chinese_papers = []
+
+    for index, paper in enumerate(
+        ranked_papers,
+        1,
+    ):
+
+        print(
+            f"[{index}/{len(ranked_papers)}] "
+            f"Translating: {paper['title']}"
+        )
+
+        translated = None
+
+        try:
+
+            translated = translate_analysis(
+                paper["analysis"]
+            )
+
+            print(
+                "  [DONE]"
+            )
+
+        except Exception as error:
+
+            print(
+                f"  [WARN] Translation failed: "
+                f"{error}"
+            )
+
+        chinese_paper = {
+            **paper,
+        }
+
+        if translated is not None:
+
+            chinese_paper["analysis"] = {
+                **paper["analysis"],
+                **translated,
+            }
+
+        chinese_papers.append(
+            chinese_paper
+        )
+
+    chinese_report = generate_report(
+        chinese_papers,
+        language="zh",
+    )
+
+    print(
+        f"[DONE] Chinese report: "
+        f"{chinese_report}"
     )
 
     connection.close()

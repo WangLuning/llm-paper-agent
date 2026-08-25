@@ -1,6 +1,7 @@
 import sqlite3
 
 from paper_agent.database.db import (
+    ANALYSIS_VERSION,
     init_database,
     save_paper,
     get_classification,
@@ -38,28 +39,33 @@ def test_save_paper():
     init_database(connection)
 
     paper = {
-        "arxiv_id": "2608.00001",
+        "source": "arxiv",
+        "source_id": "2608.00001",
         "title": "Test Paper",
         "summary": "Test abstract.",
         "published": "2026-08-23",
+        "url": "https://arxiv.org/abs/2608.00001",
     }
 
     save_paper(connection, paper)
 
     row = connection.execute(
         """
-        SELECT arxiv_id, title, summary, published
+        SELECT source, source_id, title, summary, published, url
         FROM papers
-        WHERE arxiv_id = ?
+        WHERE source = ?
+          AND source_id = ?
         """,
-        ("2608.00001",),
+        ("arxiv", "2608.00001"),
     ).fetchone()
 
     assert row == (
+        "arxiv",
         "2608.00001",
         "Test Paper",
         "Test abstract.",
         "2026-08-23",
+        "https://arxiv.org/abs/2608.00001",
     )
 
     connection.close()
@@ -70,10 +76,12 @@ def test_save_and_get_classification():
     init_database(connection)
 
     paper = {
-        "arxiv_id": "2608.00002",
+        "source": "arxiv",
+        "source_id": "2608.00002",
         "title": "Test Paper",
         "summary": "Test abstract.",
         "published": "2026-08-23",
+        "url": "",
     }
 
     save_paper(connection, paper)
@@ -86,12 +94,14 @@ def test_save_and_get_classification():
 
     save_classification(
         connection,
+        "arxiv",
         "2608.00002",
         classification,
     )
 
     result = get_classification(
         connection,
+        "arxiv",
         "2608.00002",
     )
 
@@ -105,10 +115,12 @@ def test_save_and_get_analysis():
     init_database(connection)
 
     paper = {
-        "arxiv_id": "2608.00003",
+        "source": "arxiv",
+        "source_id": "2608.00003",
         "title": "Test Paper",
         "summary": "Test abstract.",
         "published": "2026-08-23",
+        "url": "",
     }
 
     save_paper(connection, paper)
@@ -124,12 +136,14 @@ def test_save_and_get_analysis():
 
     save_analysis(
         connection,
+        "arxiv",
         "2608.00003",
         analysis,
     )
 
     result = get_analysis(
         connection,
+        "arxiv",
         "2608.00003",
     )
 
@@ -139,7 +153,7 @@ def test_save_and_get_analysis():
     assert result["results"] == analysis["results"]
     assert result["limitations"] == analysis["limitations"]
     assert result["importance"] == 4
-    assert result["analysis_version"] == 2
+    assert result["analysis_version"] == ANALYSIS_VERSION
 
     connection.close()
 
@@ -150,6 +164,7 @@ def test_get_missing_classification_returns_none():
 
     assert get_classification(
         connection,
+        "arxiv",
         "does-not-exist",
     ) is None
 
@@ -162,6 +177,7 @@ def test_get_missing_analysis_returns_none():
 
     assert get_analysis(
         connection,
+        "arxiv",
         "does-not-exist",
     ) is None
 

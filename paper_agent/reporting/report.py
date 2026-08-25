@@ -1,13 +1,14 @@
 from datetime import datetime
 from pathlib import Path
+from html import escape
 
 
 def _format_topics(topics):
     if not topics:
-        return "- None"
+        return '<span class="muted">None</span>'
 
-    return "\n".join(
-        f"- {topic}"
+    return "".join(
+        f'<span class="topic">{escape(str(topic))}</span>'
         for topic in topics
     )
 
@@ -16,11 +17,32 @@ def _format_section(title, content):
     if not content:
         content = "Not available."
 
-    return f"""### {title}
+    return f"""
+        <section class="analysis-section">
+            <h3>{escape(title)}</h3>
+            <div class="section-content">
+                {escape(str(content)).replace(chr(10), "<br>")}
+            </div>
+        </section>
+    """
 
-{content}
 
-"""
+def _importance_stars(importance):
+    try:
+        importance = int(importance)
+    except (TypeError, ValueError):
+        importance = 0
+
+    importance = max(0, min(5, importance))
+
+    return (
+        '<span class="stars">'
+        + "★" * importance
+        + '<span class="empty-stars">'
+        + "★" * (5 - importance)
+        + "</span>"
+        + "</span>"
+    )
 
 
 def generate_report(
@@ -29,19 +51,11 @@ def generate_report(
     language="en",
 ):
     """
-    Generate a Markdown research digest.
+    Generate an HTML research digest.
 
     language:
         "en" = English
         "zh" = Simplified Chinese
-
-    Each paper is expected to contain:
-    - title
-    - arxiv_id
-    - published
-    - classification
-    - analysis
-    - ranking_score
     """
 
     output_path = Path(output_dir)
@@ -58,47 +72,27 @@ def generate_report(
     if language == "zh":
         report_file = (
             output_path
-            / f"paper_report_{today}_zh.md"
+            / f"paper_report_{today}_zh.html"
         )
     else:
         report_file = (
             output_path
-            / f"paper_report_{today}.md"
+            / f"paper_report_{today}.html"
         )
-
-    lines = []
 
     if language == "zh":
 
-        lines.append(
-            "# LLM Research Digest 中文版\n\n"
-        )
-
-        lines.append(
-            f"生成日期：{today}\n\n"
-        )
-
-        lines.append(
-            f"论文数量：{len(papers)}\n\n"
-        )
+        page_title = "LLM Research Digest 中文版"
+        subtitle = f"生成日期：{today}"
+        total_label = "论文数量"
 
     else:
 
-        lines.append(
-            "# LLM Research Digest\n\n"
-        )
+        page_title = "LLM Research Digest"
+        subtitle = f"Generated: {today}"
+        total_label = "Total papers"
 
-        lines.append(
-            f"Generated: {today}\n\n"
-        )
-
-        lines.append(
-            f"Total papers: {len(papers)}\n\n"
-        )
-
-    lines.append(
-        "---\n\n"
-    )
+    cards = []
 
     for index, paper in enumerate(
         papers,
@@ -118,6 +112,11 @@ def generate_report(
         title = paper.get(
             "title",
             "Untitled",
+        )
+
+        url = paper.get(
+            "url",
+            "",
         )
 
         arxiv_id = paper.get(
@@ -145,176 +144,363 @@ def generate_report(
             [],
         )
 
-        lines.append(
-            f"## {index}. {title}\n\n"
-        )
-
         if language == "zh":
 
-            lines.append(
-                f"**arXiv：** {arxiv_id}\n\n"
-            )
+            arxiv_label = "arXiv"
+            published_label = "发布日期"
+            ranking_label = "Ranking score"
+            importance_label = "重要性"
+            topics_label = "主题"
 
-            lines.append(
-                f"**发布日期：** {published}\n\n"
-            )
-
-            lines.append(
-                f"**Ranking score：** "
-                f"{ranking_score}\n\n"
-            )
-
-            lines.append(
-                f"**重要性：** "
-                f"{importance}/5\n\n"
-            )
-
-            lines.append(
-                "**主题：**\n\n"
-            )
-
-            lines.append(
-                _format_topics(topics)
-            )
-
-            lines.append("\n\n")
-
-            lines.append(
-                _format_section(
-                    "摘要",
-                    analysis.get(
-                        "summary",
-                        "",
-                    ),
-                )
-            )
-
-            lines.append(
-                _format_section(
-                    "核心思想",
-                    analysis.get(
-                        "key_idea",
-                        "",
-                    ),
-                )
-            )
-
-            lines.append(
-                _format_section(
-                    "创新点",
-                    analysis.get(
-                        "novelty",
-                        "",
-                    ),
-                )
-            )
-
-            lines.append(
-                _format_section(
-                    "实验结果",
-                    analysis.get(
-                        "results",
-                        "",
-                    ),
-                )
-            )
-
-            lines.append(
-                _format_section(
-                    "局限性",
-                    analysis.get(
-                        "limitations",
-                        "",
-                    ),
-                )
-            )
+            summary_title = "摘要"
+            key_idea_title = "核心思想"
+            novelty_title = "创新点"
+            results_title = "实验结果"
+            limitations_title = "局限性"
 
         else:
 
-            lines.append(
-                f"**arXiv:** {arxiv_id}\n\n"
-            )
+            arxiv_label = "arXiv"
+            published_label = "Published"
+            ranking_label = "Ranking score"
+            importance_label = "Importance"
+            topics_label = "Topics"
 
-            lines.append(
-                f"**Published:** {published}\n\n"
-            )
+            summary_title = "Summary"
+            key_idea_title = "Key Idea"
+            novelty_title = "Novelty"
+            results_title = "Results"
+            limitations_title = "Limitations"
 
-            lines.append(
-                f"**Ranking score:** "
-                f"{ranking_score}\n\n"
-            )
+        cards.append(
+            f"""
+            <article class="paper-card">
 
-            lines.append(
-                f"**Importance:** "
-                f"{importance}/5\n\n"
-            )
+                <div class="paper-header">
 
-            lines.append(
-                "**Topics:**\n\n"
-            )
+                    <div class="paper-number">
+                        #{index}
+                    </div>
 
-            lines.append(
-                _format_topics(topics)
-            )
+                    <h2>
+                        {
+                            f'<a href="{escape(str(url))}" target="_blank">'
+                            f'{escape(str(title))}'
+                            f'</a>'
+                            if url
+                            else escape(str(title))
+                        }
+                    </h2>
 
-            lines.append("\n\n")
+                </div>
 
-            lines.append(
-                _format_section(
-                    "Summary",
-                    analysis.get(
-                        "summary",
-                        "",
-                    ),
-                )
-            )
+                <div class="meta">
 
-            lines.append(
-                _format_section(
-                    "Key Idea",
-                    analysis.get(
-                        "key_idea",
-                        "",
-                    ),
-                )
-            )
+                    <span>
+                        <strong>{escape(arxiv_label)}:</strong>
+                        {escape(str(arxiv_id))}
+                    </span>
 
-            lines.append(
-                _format_section(
-                    "Novelty",
-                    analysis.get(
-                        "novelty",
-                        "",
-                    ),
-                )
-            )
+                    <span>
+                        <strong>{escape(published_label)}:</strong>
+                        {escape(str(published))}
+                    </span>
 
-            lines.append(
-                _format_section(
-                    "Results",
-                    analysis.get(
-                        "results",
-                        "",
-                    ),
-                )
-            )
+                    <span>
+                        <strong>{escape(ranking_label)}:</strong>
+                        {escape(str(ranking_score))}
+                    </span>
 
-            lines.append(
-                _format_section(
-                    "Limitations",
-                    analysis.get(
-                        "limitations",
-                        "",
-                    ),
-                )
-            )
+                    <span>
+                        <strong>{escape(importance_label)}:</strong>
+                        {_importance_stars(importance)}
+                        <span class="importance-number">
+                            {escape(str(importance))}/5
+                        </span>
+                    </span>
 
-        lines.append(
-            "---\n\n"
+                </div>
+
+                <div class="topics-row">
+
+                    <span class="topics-label">
+                        {escape(topics_label)}
+                    </span>
+
+                    <div class="topics">
+                        {_format_topics(topics)}
+                    </div>
+
+                </div>
+
+                {_format_section(
+                    summary_title,
+                    analysis.get("summary", ""),
+                )}
+
+                {_format_section(
+                    key_idea_title,
+                    analysis.get("key_idea", ""),
+                )}
+
+                {_format_section(
+                    novelty_title,
+                    analysis.get("novelty", ""),
+                )}
+
+                {_format_section(
+                    results_title,
+                    analysis.get("results", ""),
+                )}
+
+                {_format_section(
+                    limitations_title,
+                    analysis.get("limitations", ""),
+                )}
+
+            </article>
+            """
         )
 
+    html = f"""<!DOCTYPE html>
+<html lang="{"zh-CN" if language == "zh" else "en"}">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>{escape(page_title)}</title>
+
+    <style>
+
+        * {{
+            box-sizing: border-box;
+        }}
+
+        body {{
+            margin: 0;
+            background: #f5f7fa;
+            color: #1f2937;
+            font-family:
+                -apple-system,
+                BlinkMacSystemFont,
+                "Segoe UI",
+                Arial,
+                sans-serif;
+            line-height: 1.7;
+        }}
+
+        .container {{
+            max-width: 1100px;
+            margin: 0 auto;
+            padding: 40px 24px 80px;
+        }}
+
+        .hero {{
+            background: white;
+            border-radius: 18px;
+            padding: 36px 40px;
+            margin-bottom: 28px;
+            box-shadow:
+                0 4px 20px rgba(0, 0, 0, 0.06);
+        }}
+
+        .hero h1 {{
+            margin: 0 0 8px;
+            font-size: 32px;
+            letter-spacing: -0.5px;
+        }}
+
+        .hero p {{
+            margin: 4px 0;
+            color: #6b7280;
+        }}
+
+        .count {{
+            display: inline-block;
+            margin-top: 18px;
+            padding: 6px 12px;
+            border-radius: 999px;
+            background: #eef2ff;
+            color: #4338ca;
+            font-weight: 600;
+        }}
+
+        .paper-card {{
+            background: white;
+            border-radius: 18px;
+            padding: 32px 36px;
+            margin-bottom: 24px;
+            box-shadow:
+                0 3px 16px rgba(0, 0, 0, 0.05);
+        }}
+
+        .paper-header {{
+            display: flex;
+            gap: 14px;
+            align-items: flex-start;
+            margin-bottom: 18px;
+        }}
+
+        .paper-number {{
+            flex: 0 0 auto;
+            font-size: 14px;
+            font-weight: 700;
+            color: #6b7280;
+            padding-top: 6px;
+        }}
+
+        .paper-header h2 a {{
+            color: inherit;
+            text-decoration: none;
+        }}
+
+        .paper-header h2 a:hover {{
+            text-decoration: underline;
+        }}
+
+        .paper-header h2 a:hover {{
+            text-decoration: underline;
+        }}
+
+        .meta {{
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px 22px;
+            padding: 14px 0;
+            border-top: 1px solid #e5e7eb;
+            border-bottom: 1px solid #e5e7eb;
+            color: #6b7280;
+            font-size: 14px;
+        }}
+
+        .meta strong {{
+            color: #374151;
+        }}
+
+        .stars {{
+            color: #f59e0b;
+            letter-spacing: 1px;
+        }}
+
+        .empty-stars {{
+            color: #d1d5db;
+        }}
+
+        .importance-number {{
+            margin-left: 5px;
+            color: #374151;
+        }}
+
+        .topics-row {{
+            display: flex;
+            gap: 12px;
+            align-items: flex-start;
+            padding: 16px 0 4px;
+        }}
+
+        .topics-label {{
+            font-weight: 600;
+            white-space: nowrap;
+        }}
+
+        .topics {{
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }}
+
+        .topic {{
+            display: inline-block;
+            padding: 3px 9px;
+            border-radius: 999px;
+            background: #f3f4f6;
+            color: #4b5563;
+            font-size: 13px;
+        }}
+
+        .analysis-section {{
+            margin-top: 24px;
+        }}
+
+        .analysis-section h3 {{
+            margin: 0 0 7px;
+            font-size: 17px;
+            color: #111827;
+        }}
+
+        .section-content {{
+            color: #4b5563;
+        }}
+
+        .muted {{
+            color: #9ca3af;
+        }}
+
+        @media (max-width: 700px) {{
+
+            .container {{
+                padding: 20px 12px 50px;
+            }}
+
+            .hero {{
+                padding: 26px 22px;
+            }}
+
+            .paper-card {{
+                padding: 24px 20px;
+            }}
+
+            .paper-header h2 {{
+                font-size: 20px;
+            }}
+
+            .topics-row {{
+                display: block;
+            }}
+
+            .topics {{
+                margin-top: 8px;
+            }}
+
+        }}
+
+    </style>
+
+</head>
+
+<body>
+
+    <main class="container">
+
+        <header class="hero">
+
+            <h1>{escape(page_title)}</h1>
+
+            <p>{escape(subtitle)}</p>
+
+            <div class="count">
+                {escape(total_label)}: {len(papers)}
+            </div>
+
+        </header>
+
+        {"".join(cards)}
+
+    </main>
+
+</body>
+
+</html>
+"""
+
     report_file.write_text(
-        "".join(lines),
+        html,
         encoding="utf-8",
     )
 

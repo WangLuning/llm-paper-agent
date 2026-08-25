@@ -1,5 +1,4 @@
 import json
-import re
 import sqlite3
 
 from paper_agent.config import (
@@ -13,98 +12,137 @@ def get_connection():
 
 
 def init_database(connection):
+
     connection.execute("""
         CREATE TABLE IF NOT EXISTS papers (
-            arxiv_id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            source_id TEXT NOT NULL,
             title TEXT NOT NULL,
             summary TEXT NOT NULL,
-            published TEXT NOT NULL
+            published TEXT NOT NULL,
+            url TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (source, source_id)
         )
     """)
 
     connection.execute("""
         CREATE TABLE IF NOT EXISTS classifications (
-            arxiv_id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            source_id TEXT NOT NULL,
             relevant INTEGER NOT NULL,
             topics TEXT NOT NULL,
             reason TEXT NOT NULL,
             classified_at TEXT NOT NULL,
-            FOREIGN KEY (arxiv_id)
-                REFERENCES papers(arxiv_id)
+            PRIMARY KEY (source, source_id),
+            FOREIGN KEY (source, source_id)
+                REFERENCES papers(source, source_id)
         )
     """)
 
     connection.execute("""
         CREATE TABLE IF NOT EXISTS analyses (
-            arxiv_id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            source_id TEXT NOT NULL,
             summary TEXT NOT NULL,
             key_idea TEXT NOT NULL,
             novelty TEXT NOT NULL,
             results TEXT NOT NULL,
             limitations TEXT NOT NULL,
             importance INTEGER NOT NULL,
+            analysis_version INTEGER NOT NULL,
             analyzed_at TEXT NOT NULL,
-            FOREIGN KEY (arxiv_id)
-                REFERENCES papers(arxiv_id)
+            PRIMARY KEY (source, source_id),
+            FOREIGN KEY (source, source_id)
+                REFERENCES papers(source, source_id)
         )
     """)
 
-    cursor = connection.execute(
-        "PRAGMA table_info(analyses)"
-    )
-
-    analysis_columns = {
-        row[1]
-        for row in cursor.fetchall()
-    }
-
-    if "analysis_version" not in analysis_columns:
-        connection.execute(
-            """
-            ALTER TABLE analyses
-            ADD COLUMN analysis_version INTEGER
-            NOT NULL DEFAULT 1
-            """
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS translations (
+            source TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            key_idea TEXT NOT NULL,
+            novelty TEXT NOT NULL,
+            results TEXT NOT NULL,
+            limitations TEXT NOT NULL,
+            translated_at TEXT NOT NULL,
+            PRIMARY KEY (source, source_id),
+            FOREIGN KEY (source, source_id)
+                REFERENCES analyses(source, source_id)
         )
+    """)
+
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS source_cache (
+            source TEXT NOT NULL,
+            query_hash TEXT NOT NULL,
+            fetched_at TEXT NOT NULL,
+            data TEXT NOT NULL,
+            PRIMARY KEY (source, query_hash)
+        )
+    """)
 
     connection.commit()
 
 
 def save_paper(connection, paper):
+
+    source = paper["source"]
+    source_id = paper["source_id"]
+
     connection.execute(
         """
         INSERT INTO papers (
-            arxiv_id,
+            source,
+            source_id,
             title,
             summary,
-            published
+            published,
+            url
         )
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(arxiv_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+
+        ON CONFLICT(source, source_id)
         DO UPDATE SET
             title = excluded.title,
             summary = excluded.summary,
-            published = excluded.published
+            published = excluded.published,
+            url = excluded.url
         """,
         (
-            paper["arxiv_id"],
-            paper["title"],
-            paper["summary"],
-            paper["published"],
+            source,
+            source_id,
+            paper.get("title", ""),
+            paper.get("summary", ""),
+            paper.get("published", ""),
+            paper.get("url", ""),
         )
     )
 
     connection.commit()
 
 
-def get_classification(connection, arxiv_id):
+def get_classification(
+    connection,
+    source,
+    source_id,
+):
+
     cursor = connection.execute(
         """
-        SELECT relevant, topics, reason
+        SELECT
+            relevant,
+            topics,
+            reason
         FROM classifications
-        WHERE arxiv_id = ?
+        WHERE source = ?
+          AND source_id = ?
         """,
-        (arxiv_id,)
+        (
+            source,
+            source_id,
+        )
     )
 
     row = cursor.fetchone()
@@ -121,20 +159,24 @@ def get_classification(connection, arxiv_id):
 
 def save_classification(
     connection,
-    arxiv_id,
-    classification
+    source,
+    source_id,
+    classification,
 ):
+
     connection.execute(
         """
         INSERT INTO classifications (
-            arxiv_id,
+            source,
+            source_id,
             relevant,
             topics,
             reason,
             classified_at
         )
-        VALUES (?, ?, ?, ?, datetime('now'))
-        ON CONFLICT(arxiv_id)
+        VALUES (?, ?, ?, ?, ?, datetime('now'))
+
+        ON CONFLICT(source, source_id)
         DO UPDATE SET
             relevant = excluded.relevant,
             topics = excluded.topics,
@@ -142,11 +184,12 @@ def save_classification(
             classified_at = excluded.classified_at
         """,
         (
-            arxiv_id,
+            source,
+            source_id,
             int(classification["relevant"]),
             json.dumps(
                 classification["topics"],
-                ensure_ascii=False
+                ensure_ascii=False,
             ),
             classification["reason"],
         )
@@ -155,7 +198,12 @@ def save_classification(
     connection.commit()
 
 
-def get_analysis(connection, arxiv_id):
+def get_analysis(
+    connection,
+    source,
+    source_id,
+):
+
     cursor = connection.execute(
         """
         SELECT
@@ -167,9 +215,13 @@ def get_analysis(connection, arxiv_id):
             importance,
             analysis_version
         FROM analyses
-        WHERE arxiv_id = ?
+        WHERE source = ?
+          AND source_id = ?
         """,
-        (arxiv_id,)
+        (
+            source,
+            source_id,
+        )
     )
 
     row = cursor.fetchone()
@@ -177,12 +229,9 @@ def get_analysis(connection, arxiv_id):
     if row is None:
         return None
 
-    # Only version 2 counts as a completed
-    # full-paper analysis.
     if row[6] != ANALYSIS_VERSION:
         return None
 
-    # Only treat complete and valid analyses as cached.
     if not row[0].strip():
         return None
 
@@ -208,11 +257,104 @@ def get_analysis(connection, arxiv_id):
     }
 
 
+def get_translation(
+    connection,
+    source,
+    source_id,
+):
+
+    cursor = connection.execute(
+        """
+        SELECT
+            summary,
+            key_idea,
+            novelty,
+            results,
+            limitations
+        FROM translations
+        WHERE source = ?
+          AND source_id = ?
+        """,
+        (
+            source,
+            source_id,
+        )
+    )
+
+    row = cursor.fetchone()
+
+    if row is None:
+        return None
+
+    return {
+        "summary": row[0],
+        "key_idea": row[1],
+        "novelty": row[2],
+        "results": row[3],
+        "limitations": row[4],
+    }
+
+
+def save_translation(
+    connection,
+    source,
+    source_id,
+    translation,
+):
+
+    connection.execute(
+        """
+        INSERT INTO translations (
+            source,
+            source_id,
+            summary,
+            key_idea,
+            novelty,
+            results,
+            limitations,
+            translated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+
+        ON CONFLICT(source, source_id)
+        DO UPDATE SET
+            summary = excluded.summary,
+            key_idea = excluded.key_idea,
+            novelty = excluded.novelty,
+            results = excluded.results,
+            limitations = excluded.limitations,
+            translated_at = excluded.translated_at
+        """,
+        (
+            source,
+            source_id,
+            make_db_value(
+                translation.get("summary", "")
+            ),
+            make_db_value(
+                translation.get("key_idea", "")
+            ),
+            make_db_value(
+                translation.get("novelty", "")
+            ),
+            make_db_value(
+                translation.get("results", "")
+            ),
+            make_db_value(
+                translation.get("limitations", "")
+            ),
+        )
+    )
+
+    connection.commit()
+
+
 def make_db_value(value):
+
     if isinstance(value, (dict, list)):
         return json.dumps(
             value,
-            ensure_ascii=False
+            ensure_ascii=False,
         )
 
     return str(value)
@@ -220,13 +362,16 @@ def make_db_value(value):
 
 def save_analysis(
     connection,
-    arxiv_id,
-    analysis
+    source,
+    source_id,
+    analysis,
 ):
+
     connection.execute(
         """
         INSERT INTO analyses (
-            arxiv_id,
+            source,
+            source_id,
             summary,
             key_idea,
             novelty,
@@ -236,8 +381,9 @@ def save_analysis(
             analysis_version,
             analyzed_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-        ON CONFLICT(arxiv_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+
+        ON CONFLICT(source, source_id)
         DO UPDATE SET
             summary = excluded.summary,
             key_idea = excluded.key_idea,
@@ -249,7 +395,8 @@ def save_analysis(
             analyzed_at = excluded.analyzed_at
         """,
         (
-            arxiv_id,
+            source,
+            source_id,
             make_db_value(
                 analysis.get("summary", "")
             ),
@@ -265,8 +412,83 @@ def save_analysis(
             make_db_value(
                 analysis.get("limitations", "")
             ),
-            int(analysis.get("importance", 3)),
+            int(
+                analysis.get(
+                    "importance",
+                    3,
+                )
+            ),
             ANALYSIS_VERSION,
+        )
+    )
+
+    connection.commit()
+
+
+def get_source_cache(
+    connection,
+    source,
+    query_hash,
+):
+    cursor = connection.execute(
+        """
+        SELECT
+            fetched_at,
+            data
+        FROM source_cache
+        WHERE source = ?
+          AND query_hash = ?
+        """,
+        (
+            source,
+            query_hash,
+        )
+    )
+
+    row = cursor.fetchone()
+
+    if row is None:
+        return None
+
+    return {
+        "fetched_at": row[0],
+        "data": json.loads(row[1]),
+    }
+
+
+def save_source_cache(
+    connection,
+    source,
+    query_hash,
+    data,
+):
+    connection.execute(
+        """
+        INSERT INTO source_cache (
+            source,
+            query_hash,
+            fetched_at,
+            data
+        )
+        VALUES (
+            ?,
+            ?,
+            datetime('now'),
+            ?
+        )
+
+        ON CONFLICT(source, query_hash)
+        DO UPDATE SET
+            fetched_at = excluded.fetched_at,
+            data = excluded.data
+        """,
+        (
+            source,
+            query_hash,
+            json.dumps(
+                data,
+                ensure_ascii=False,
+            ),
         )
     )
 

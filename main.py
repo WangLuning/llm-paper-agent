@@ -1,3 +1,5 @@
+import argparse
+
 from paper_agent.config import (
     ANALYST_MODEL,
     CLASSIFIER_MODEL,
@@ -5,6 +7,10 @@ from paper_agent.config import (
 )
 
 from paper_agent.sources.arxiv import fetch_arxiv
+from paper_agent.sources.anthropic import (
+    fetch_anthropic,
+    fetch_anthropic_article,
+)
 
 from paper_agent.filtering.classifier import classify_paper
 
@@ -18,6 +24,8 @@ from paper_agent.analysis.analyst import analyze_paper
 from paper_agent.reporting.report import generate_report
 from paper_agent.reporting.translator import translate_analysis
 
+from paper_agent.agent import ResearchAgent
+
 from paper_agent.database.db import (
     get_connection,
     init_database,
@@ -26,18 +34,43 @@ from paper_agent.database.db import (
     save_classification,
     get_analysis,
     save_analysis,
+    get_translation,
+    save_translation,
 )
 
 from paper_agent.ranking.ranker import rank_papers
 from paper_agent.reporting.report import generate_report
 
 
-def main():
+def pipeline_main():
     connection = get_connection()
 
     init_database(connection)
 
     papers = fetch_arxiv()
+
+    for paper in papers:
+        paper["source"] = "arxiv"
+        paper["source_id"] = paper["arxiv_id"]
+        paper["url"] = (
+            f"https://arxiv.org/abs/{paper['arxiv_id']}"
+        )
+
+    anthropic_posts = fetch_anthropic()
+
+    for post in anthropic_posts:
+        try:
+            post["text"] = fetch_anthropic_article(
+                post["url"]
+            )
+        except Exception as error:
+            print(
+                f"[WARN] Anthropic article failed: "
+                f"{post['url']} - {error}"
+            )
+            post["text"] = ""
+
+    papers.extend(anthropic_posts)
 
     print()
     print(f"Found {len(papers)} candidate papers")
@@ -63,7 +96,8 @@ def main():
 
         classification = get_classification(
             connection,
-            paper["arxiv_id"]
+            paper["source"],
+            paper["source_id"],
         )
 
         if classification is not None:
@@ -91,7 +125,8 @@ def main():
 
                 save_classification(
                     connection,
-                    paper["arxiv_id"],
+                    paper["source"],
+                    paper["source_id"],
                     classification
                 )
 
@@ -160,7 +195,8 @@ def main():
 
         analysis = get_analysis(
             connection,
-            paper["arxiv_id"]
+            paper["source"],
+            paper["source_id"],
         )
 
         if analysis is not None:
@@ -181,40 +217,55 @@ def main():
             f"[8B] Analyzing: {paper['title']}"
         )
 
-        # Download PDF
-        pdf_path = download_pdf(
-            paper["arxiv_id"]
-        )
+        # Get source content
+        if paper["source"] == "arxiv":
 
-        if pdf_path is None:
-
-            print(
-                "  [SKIP] Could not download PDF"
+            pdf_path = download_pdf(
+                paper["source_id"]
             )
 
-            continue
+            if pdf_path is None:
 
-        # Extract PDF text
-        try:
+                print(
+                    "  [SKIP] Could not download PDF"
+                )
 
-            full_text = extract_pdf_text(
-                pdf_path
+                continue
+
+            try:
+
+                full_text = extract_pdf_text(
+                    pdf_path
+                )
+
+            except Exception as error:
+
+                print(
+                    f"  [ERROR] PDF extraction failed: "
+                    f"{error}"
+                )
+
+                continue
+
+        else:
+
+            full_text = paper.get(
+                "text",
+                ""
             )
 
-        except Exception as error:
+            if not full_text.strip():
 
-            print(
-                f"  [ERROR] PDF extraction failed: "
-                f"{error}"
-            )
+                print(
+                    "  [SKIP] No article text"
+                )
 
-            continue
+                continue
 
         if not full_text.strip():
 
             print(
-                "  [ERROR] PDF contains no "
-                "extractable text"
+                "  [ERROR] No extractable text"
             )
 
             continue
@@ -263,7 +314,8 @@ def main():
 
                 save_analysis(
                     connection,
-                    paper["arxiv_id"],
+                    paper["source"],
+                    paper["source_id"],
                     analysis
                 )
 
@@ -335,12 +387,14 @@ def main():
 
         analysis = get_analysis(
             connection,
-            paper["arxiv_id"]
+            paper["source"],
+            paper["source_id"],
         )
 
         classification = get_classification(
             connection,
-            paper["arxiv_id"]
+            paper["source"],
+            paper["source_id"],
         )
 
         if analysis is None:
@@ -405,30 +459,52 @@ def main():
         ranked_papers,
         1,
     ):
+        analysis = None
 
         print(
             f"[{index}/{len(ranked_papers)}] "
             f"Translating: {paper['title']}"
         )
 
-        translated = None
+        translated = get_translation(
+            connection,
+            paper["source"],
+            paper["source_id"],
+        )
 
-        try:
-
-            translated = translate_analysis(
-                paper["analysis"]
-            )
-
-            print(
-                "  [DONE]"
-            )
-
-        except Exception as error:
+        if translated is not None:
 
             print(
-                f"  [WARN] Translation failed: "
-                f"{error}"
+                "  [TRANSLATION CACHED]"
             )
+
+        else:
+
+            try:
+
+                translated = translate_analysis(
+                    paper["analysis"]
+                )
+
+                if translated is not None:
+
+                    save_translation(
+                        connection,
+                        paper["source"],
+                        paper["source_id"],
+                        translated,
+                    )
+
+                print(
+                    "  [DONE]"
+                )
+
+            except Exception as error:
+
+                print(
+                    f"  [WARN] Translation failed: "
+                    f"{error}"
+                )
 
         chinese_paper = {
             **paper,
@@ -456,6 +532,40 @@ def main():
     )
 
     connection.close()
+
+
+def main():
+
+    parser = argparse.ArgumentParser(
+        description="LLM Paper Research Agent"
+    )
+
+    parser.add_argument(
+        "--mode",
+        choices=["pipeline", "agent"],
+        default="pipeline",
+        help="Run pipeline mode or agent mode",
+    )
+
+    parser.add_argument(
+        "--goal",
+        default="Find the most important recent LLM Agent research",
+        help="Research goal for agent mode",
+    )
+
+    args = parser.parse_args()
+
+    if args.mode == "pipeline":
+
+        pipeline_main()
+
+    elif args.mode == "agent":
+
+        agent = ResearchAgent(
+            args.goal
+        )
+
+        agent.run()
 
 
 if __name__ == "__main__":

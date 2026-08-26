@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from html import escape
@@ -91,6 +92,26 @@ def generate_report(
         page_title = "LLM Research Digest"
         subtitle = f"Generated: {today}"
         total_label = "Total papers"
+
+
+    topic_counts = Counter()
+
+    for paper in papers:
+        topics = paper.get(
+            "classification",
+            {},
+        ).get(
+            "topics",
+            [],
+        )
+
+        for topic in set(topics):
+            topic_counts[str(topic)] += 1
+
+    landscape_topics = sorted(
+        topic_counts.items(),
+        key=lambda item: (-item[1], item[0].lower()),
+    )[:10]
 
     cards = []
 
@@ -331,6 +352,43 @@ def generate_report(
             font-weight: 600;
         }}
 
+        .landscape {{
+            background: white;
+            border-radius: 18px;
+            padding: 28px 36px;
+            margin-bottom: 24px;
+            box-shadow:
+                0 3px 16px rgba(0, 0, 0, 0.05);
+        }}
+
+        .landscape h2 {{
+            margin: 0 0 18px;
+            font-size: 22px;
+        }}
+
+        .landscape-topics {{
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }}
+
+        .landscape-item {{
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 12px;
+            border-radius: 10px;
+            background: #f3f4f6;
+        }}
+
+        .landscape-topic {{
+            font-weight: 600;
+        }}
+
+        .landscape-count {{
+            color: #6b7280;
+            font-size: 13px;
+        }}
         .paper-card {{
             background: white;
             border-radius: 18px;
@@ -489,6 +547,41 @@ def generate_report(
             </div>
 
         </header>
+
+        <section class="landscape">
+
+            <h2>
+                {
+                    "研究领域概览"
+                    if language == "zh"
+                    else "Research Landscape"
+                }
+            </h2>
+
+            <div class="landscape-topics">
+
+                {
+                    "".join(
+                        f'''
+                        <div class="landscape-item">
+                            <span class="landscape-topic">
+                                {escape(topic)}
+                            </span>
+                            <span class="landscape-count">
+                                {count}
+                            </span>
+                        </div>
+                        '''
+                        for topic, count in landscape_topics
+                    )
+                    if landscape_topics
+                    else
+                    '<span class="muted">None</span>'
+                }
+
+            </div>
+
+        </section>
 
         {"".join(cards)}
 

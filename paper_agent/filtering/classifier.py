@@ -40,9 +40,9 @@ def call_ollama(prompt):
 
 def classify_paper(paper):
     prompt = f"""
-You are a research paper relevance classifier.
+You are a paper relevance classifier.
 
-Determine whether this paper is relevant to:
+Decide whether this paper is relevant to research on:
 
 - Large Language Models
 - LLM agents
@@ -63,21 +63,21 @@ Paper title:
 Paper abstract:
 {paper["summary"]}
 
-Return ONLY valid JSON:
+Return ONLY valid JSON with exactly these two fields:
 
 {{
   "relevant": true,
-  "topics": ["LLM", "agents"],
-  "reason": "short explanation"
+  "topics": ["LLM agents"]
 }}
 
 If the paper is not relevant:
 
 {{
   "relevant": false,
-  "topics": [],
-  "reason": "short explanation"
+  "topics": []
 }}
+
+Do not include any other fields.
 """
 
     result = call_ollama(prompt)
@@ -90,7 +90,6 @@ If the paper is not relevant:
     required_fields = [
         "relevant",
         "topics",
-        "reason",
     ]
 
     missing_fields = [
@@ -108,5 +107,4 @@ If the paper is not relevant:
     return {
         "relevant": bool(result["relevant"]),
         "topics": result["topics"],
-        "reason": str(result["reason"]),
     }

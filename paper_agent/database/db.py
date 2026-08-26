@@ -191,7 +191,7 @@ def save_classification(
                 classification["topics"],
                 ensure_ascii=False,
             ),
-            classification["reason"],
+            classification.get("reason", ""),
         )
     )
 

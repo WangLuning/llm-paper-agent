@@ -80,3 +80,56 @@ def test_generate_report_handles_missing_optional_fields(
     assert "Minimal Paper" in content
     assert "Not available." in content
     assert "None" in content
+
+
+def test_generate_report_includes_research_landscape(
+    tmp_path,
+):
+    papers = [
+        {
+            "arxiv_id": "1",
+            "title": "Paper One",
+            "classification": {
+                "topics": [
+                    "agent memory",
+                    "tool use",
+                ]
+            },
+            "analysis": {},
+        },
+        {
+            "arxiv_id": "2",
+            "title": "Paper Two",
+            "classification": {
+                "topics": [
+                    "agent memory",
+                    "agent evaluation",
+                ]
+            },
+            "analysis": {},
+        },
+        {
+            "arxiv_id": "3",
+            "title": "Paper Three",
+            "classification": {
+                "topics": [
+                    "tool use",
+                ]
+            },
+            "analysis": {},
+        },
+    ]
+
+    report_file = generate_report(
+        papers,
+        output_dir=tmp_path,
+    )
+
+    content = report_file.read_text(
+        encoding="utf-8"
+    )
+
+    assert "Research Landscape" in content
+    assert "agent memory" in content
+    assert "tool use" in content
+    assert "agent evaluation" in content

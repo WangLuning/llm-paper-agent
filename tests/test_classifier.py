@@ -5,7 +5,6 @@ def test_classify_paper_returns_valid_result(monkeypatch):
     expected = {
         "relevant": True,
         "topics": ["LLM", "agents"],
-        "reason": "Relevant to LLM agents.",
     }
 
     def fake_call_ollama(prompt):
@@ -27,7 +26,6 @@ def test_classify_paper_returns_valid_result(monkeypatch):
 
     assert result["relevant"] is True
     assert result["topics"] == ["LLM", "agents"]
-    assert result["reason"] == "Relevant to LLM agents."
 
 
 def test_classify_paper_rejects_invalid_result(monkeypatch):

@@ -54,3 +54,32 @@ def test_classify_paper_rejects_invalid_result(monkeypatch):
         raise AssertionError(
             "Expected invalid classifier result to raise an error"
         )
+
+def test_classify_paper_can_reject_domain_application(monkeypatch):
+    def fake_call_ollama(prompt):
+        return {
+            "relevant": False,
+            "topics": [],
+        }
+
+    monkeypatch.setattr(
+        "paper_agent.filtering.classifier.call_ollama",
+        fake_call_ollama,
+    )
+
+    paper = {
+        "arxiv_id": "test.domain",
+        "title": "LLM for Drug Discovery",
+        "summary": (
+            "We use an existing large language model "
+            "to identify promising drug candidates. "
+            "The main contribution is a drug discovery "
+            "pipeline, not a new LLM or agent method."
+        ),
+        "published": "2026-08-23",
+    }
+
+    result = classify_paper(paper)
+
+    assert result["relevant"] is False
+    assert result["topics"] == []

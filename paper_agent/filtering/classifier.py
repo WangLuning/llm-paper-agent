@@ -42,20 +42,41 @@ def classify_paper(paper):
     prompt = f"""
 You are a paper relevance classifier.
 
-Decide whether this paper is relevant to research on:
+The paper is relevant ONLY if its main research contribution is about improving, understanding, evaluating, or building LLMs or LLM-based agent systems themselves.
 
-- Large Language Models
-- LLM agents
+Relevant areas include:
+
+- LLM architectures and training
 - LLM reasoning
-- LLM training and alignment
-- RL for LLMs
-- RAG
+- LLM agents and agent architectures
+- agent memory and context management
+- agent planning and tool use
+- agent training and reinforcement learning
+- agent evaluation and benchmarks
+- RAG methods
 - long-context LLMs
 - LLM inference and efficiency
 - multimodal LLMs / VLMs
-- LLM evaluation
-- LLM architectures
+- LLM alignment and safety
+- agent security
 - language model systems
+- agent orchestration, harnesses, and MCP
+
+IMPORTANT:
+Using an LLM or an agent to solve a problem in another field does NOT make the paper relevant.
+
+For example, papers that mainly use LLMs or agents for:
+- biology or medicine
+- chemistry or drug discovery
+- materials science
+- finance
+- robotics
+- other domain-specific applications
+
+are NOT relevant unless the paper also introduces a substantial new method for LLMs or agent systems themselves.
+
+Ask:
+"Is the LLM or agent itself the main research subject or methodological contribution?"
 
 Paper title:
 {paper["title"]}

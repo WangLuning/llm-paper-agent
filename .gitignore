@@ -1,10 +1,9 @@
+.venv/
 __pycache__/
 *.pyc
-
-papers.db
-papers_backup.db
-
+*.db
+logs/
 pdfs/
 reports/
-
+.env
 legacy/

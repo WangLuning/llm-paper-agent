@@ -7,6 +7,7 @@ from paper_agent.config import (
 )
 
 from paper_agent.sources.arxiv import fetch_arxiv
+from paper_agent.sources.huggingface import fetch_huggingface
 from paper_agent.sources.anthropic import (
     fetch_anthropic,
     fetch_anthropic_article,
@@ -25,6 +26,9 @@ from paper_agent.reporting.report import generate_report
 from paper_agent.reporting.translator import translate_analysis
 
 from paper_agent.agent import ResearchAgent
+from paper_agent.dedup.deduplicator import (
+    deduplicate_papers,
+)
 
 from paper_agent.database.db import (
     get_connection,
@@ -56,6 +60,15 @@ def pipeline_main():
             f"https://arxiv.org/abs/{paper['arxiv_id']}"
         )
 
+    huggingface_papers = fetch_huggingface()
+
+    print(
+        f"Hugging Face papers fetched: "
+        f"{len(huggingface_papers)}"
+    )
+
+    papers.extend(huggingface_papers)
+
     anthropic_posts = fetch_anthropic()
 
     for post in anthropic_posts:
@@ -72,6 +85,14 @@ def pipeline_main():
 
     papers.extend(anthropic_posts)
 
+    before_dedup = len(papers)
+
+    papers = deduplicate_papers(papers)
+
+    print(
+        f"Dedup: {before_dedup} → {len(papers)} papers"
+    )
+
     print()
     print(f"Found {len(papers)} candidate papers")
     print(f"Classifier: {CLASSIFIER_MODEL}")
@@ -85,6 +106,9 @@ def pipeline_main():
 
     cached_analyses = 0
     new_analyses = 0
+    successful_analyses = 0
+    failed_analyses = 0
+    skipped_analyses = 0
 
     # ---------------------------------------------------------
     # Classification
@@ -217,14 +241,27 @@ def pipeline_main():
             f"[8B] Analyzing: {paper['title']}"
         )
 
-        # Get source content
-        if paper["source"] == "arxiv":
+                # Get source content
+        if paper["source"] in (
+            "arxiv",
+            "huggingface",
+        ):
+
+            arxiv_id = paper.get(
+                "arxiv_id"
+            )
+
+            if not arxiv_id:
+                arxiv_id = paper.get(
+                    "source_id"
+                )
 
             pdf_path = download_pdf(
-                paper["source_id"]
+                arxiv_id
             )
 
             if pdf_path is None:
+                skipped_analyses += 1
 
                 print(
                     "  [SKIP] Could not download PDF"
@@ -239,6 +276,8 @@ def pipeline_main():
                 )
 
             except Exception as error:
+
+                failed_analyses += 1
 
                 print(
                     f"  [ERROR] PDF extraction failed: "
@@ -256,6 +295,8 @@ def pipeline_main():
 
             if not full_text.strip():
 
+                skipped_analyses += 1
+
                 print(
                     "  [SKIP] No article text"
                 )
@@ -263,7 +304,7 @@ def pipeline_main():
                 continue
 
         if not full_text.strip():
-
+            skipped_analyses += 1
             print(
                 "  [ERROR] No extractable text"
             )
@@ -319,6 +360,8 @@ def pipeline_main():
                     analysis
                 )
 
+                successful_analyses += 1
+
                 print(
                     f"  [DONE] Importance: "
                     f"{analysis.get('importance', 3)}/5"
@@ -340,7 +383,7 @@ def pipeline_main():
                     )
 
                 else:
-
+                    failed_analyses += 1
                     print(
                         f"  [ERROR] Analysis failed "
                         f"after {max_attempts} attempts: "
@@ -369,6 +412,21 @@ def pipeline_main():
     print(
         f"New analyses: "
         f"{new_analyses}"
+    )
+
+    print(
+        f"Successful analyses: "
+        f"{successful_analyses}"
+    )
+
+    print(
+        f"Failed analyses: "
+        f"{failed_analyses}"
+    )
+
+    print(
+        f"Skipped analyses: "
+        f"{skipped_analyses}"
     )
 
     # ---------------------------------------------------------

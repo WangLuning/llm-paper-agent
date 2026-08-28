@@ -7,6 +7,9 @@ from paper_agent.sources.anthropic import (
 )
 
 from paper_agent.sources.arxiv import fetch_arxiv
+from paper_agent.sources.huggingface import (
+    fetch_huggingface,
+)
 from paper_agent.filtering.classifier import classify_paper
 
 from paper_agent.database.db import (
@@ -17,10 +20,15 @@ from paper_agent.database.db import (
     save_paper,
 )
 
+from paper_agent.dedup.deduplicator import (
+    get_paper_identity,
+)
+
 
 ALLOWED_ACTIONS = {
     "SEARCH_ARXIV",
     "SEARCH_ANTHROPIC",
+    "SEARCH_HUGGINGFACE",
     "STOP",
 }
 
@@ -39,6 +47,9 @@ class AgentState:
 
         self.searched_arxiv = False
         self.searched_anthropic = False
+        self.searched_huggingface = False
+
+        self.seen_paper_identities = set()
 
 
 class ResearchAgent:
@@ -70,6 +81,7 @@ Allowed actions:
 
 SEARCH_ARXIV
 SEARCH_ANTHROPIC
+SEARCH_HUGGINGFACE
 STOP
 
 Important:
@@ -169,6 +181,17 @@ Do not add any other text.
 
                 relevant_papers = []
                 for paper in papers:
+                    identity = get_paper_identity(paper)
+
+                    if identity in self.state.seen_paper_identities:
+                        print(
+                            f"  [DEDUP] Skipping duplicate: "
+                            f"{paper['title']}"
+                        )
+                        continue
+
+                    self.state.seen_paper_identities.add(identity)
+
                     cached = get_classification(
                         db,
                         paper["source"],
@@ -266,6 +289,96 @@ Do not add any other text.
                 )
 
                 self.state.searched_arxiv = True
+
+                continue
+
+            if action == "SEARCH_HUGGINGFACE":
+                print("Tool: fetch_huggingface()")
+
+                papers = fetch_huggingface()
+                db = get_connection()
+                init_database(db)
+
+                print(
+                    f"Observation: found {len(papers)} papers"
+                )
+
+                relevant_papers = []
+
+                for paper in papers:
+
+                    identity = get_paper_identity(paper)
+
+                    if identity in self.state.seen_paper_identities:
+                        print(
+                            f"  [DEDUP] Skipping duplicate: "
+                            f"{paper['title']}"
+                        )
+                        continue
+
+                    self.state.seen_paper_identities.add(identity)
+
+                    cached = get_classification(
+                        db,
+                        paper["source"],
+                        paper["source_id"],
+                    )
+
+                    if cached is not None:
+                        classification = cached
+
+                    else:
+                        print(
+                            f"[4B] Classifying: "
+                            f"{paper['title']}"
+                        )
+
+                        try:
+                            classification = classify_paper(
+                                paper
+                            )
+
+                        except Exception as exc:
+                            print(
+                                f"  [WARN] Classification failed: "
+                                f"{paper['title']}: {exc}"
+                            )
+                            continue
+
+                        save_classification(
+                            db,
+                            paper["source"],
+                            paper["source_id"],
+                            classification,
+                        )
+
+                    if classification["relevant"]:
+                        relevant_papers.append(
+                            {
+                                **paper,
+                                "classification": classification,
+                            }
+                        )
+
+                db.close()
+
+                print(
+                    f"Relevant papers from Hugging Face: "
+                    f"{len(relevant_papers)}"
+                )
+
+                self.state.findings.append(
+                    {
+                        "tool": "SEARCH_HUGGINGFACE",
+                        "count": len(papers),
+                        "relevant_count": len(
+                            relevant_papers
+                        ),
+                        "results": relevant_papers,
+                    }
+                )
+
+                self.state.searched_huggingface = True
 
                 continue
 

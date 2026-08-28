@@ -90,7 +90,7 @@ def pipeline_main():
     papers = deduplicate_papers(papers)
 
     print(
-        f"Dedup: {before_dedup} → {len(papers)} papers"
+        f"Dedup: {before_dedup} -> {len(papers)} papers"
     )
 
     print()

@@ -1,4 +1,4 @@
-\# LLM Paper Agent
+# LLM Paper Agent
 
 
 
@@ -10,7 +10,7 @@ The pipeline collects papers from multiple sources, removes cross-source duplica
 
 
 
-\## Features
+## Features
 
 
 
@@ -46,7 +46,7 @@ The pipeline collects papers from multiple sources, removes cross-source duplica
 
 
 
-\## Pipeline
+## Pipeline
 
 
 
@@ -136,7 +136,7 @@ The pipeline collects papers from multiple sources, removes cross-source duplica
 
 
 
-\## Requirements
+## Requirements
 
 
 
@@ -153,9 +153,7 @@ The pipeline collects papers from multiple sources, removes cross-source duplica
 Python dependencies are listed in `requirements.txt`.
 
 
-
-\## Installation
-
+## Installation
 
 
 Clone the repository and create a virtual environment:
@@ -194,7 +192,7 @@ pip install -r requirements.txt
 
 
 
-\## Ollama Setup
+## Ollama Setup
 
 
 
@@ -232,7 +230,7 @@ Ollama is a local model runtime and is not a Python dependency.
 
 
 
-\## Running
+## Running
 
 
 
@@ -270,7 +268,7 @@ The pipeline will:
 
 
 
-\## Caching
+## Caching
 
 
 
@@ -300,7 +298,7 @@ This makes daily execution substantially cheaper and faster.
 
 
 
-\## Deduplication
+## Deduplication
 
 
 
@@ -334,7 +332,7 @@ This prevents the same paper from being classified and analyzed twice.
 
 
 
-\## Analysis
+## Analysis
 
 
 
@@ -358,7 +356,7 @@ Papers within the configured token limit are analyzed directly. Longer papers ca
 
 
 
-\## Ranking
+## Ranking
 
 
 
@@ -380,7 +378,7 @@ Papers without an analysis are skipped rather than being assigned an artificial 
 
 
 
-\## Output
+## Output
 
 
 
@@ -424,7 +422,7 @@ The SQLite database is stored locally and is not committed to Git.
 
 
 
-\## Daily Scheduled Run on Windows
+## Daily Scheduled Run on Windows
 
 
 
@@ -560,7 +558,7 @@ Runtime-generated files such as the SQLite database, downloaded PDFs, reports, l
 
 
 
-\## Tests
+## Tests
 
 
 
@@ -576,7 +574,7 @@ python -m pytest -q
 
 
 
-\## Current Design
+## Current Design
 
 
 

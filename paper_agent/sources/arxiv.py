@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
 from paper_agent.config import (
+    HTTP_TIMEOUT_SECONDS,
     LOOKBACK_HOURS,
     MAX_PAPERS,
     SOURCE_CACHE_HOURS,
@@ -15,7 +16,7 @@ from paper_agent.config import (
 from paper_agent.database.db import (
     get_connection,
     init_database,
-    get_source_cache,
+    get_fresh_source_cache,
     save_source_cache,
 )
 
@@ -78,39 +79,23 @@ def fetch_arxiv():
     connection = get_connection()
     init_database(connection)
 
-    cached = get_source_cache(
+    cached = get_fresh_source_cache(
         connection,
         "arxiv",
         query_hash,
+        SOURCE_CACHE_HOURS,
     )
 
     if cached is not None:
 
-        fetched_at = datetime.fromisoformat(
-            cached["fetched_at"]
+        print(
+            "Using cached arXiv results "
+            f"({cached['age'].total_seconds() / 3600:.1f}h old)"
         )
 
-        fetched_at = fetched_at.replace(
-            tzinfo=timezone.utc
-        )
+        connection.close()
 
-        age = (
-            datetime.now(timezone.utc)
-            - fetched_at
-        )
-
-        if age < timedelta(
-            hours=SOURCE_CACHE_HOURS
-        ):
-
-            print(
-                "Using cached arXiv results "
-                f"({age.total_seconds() / 3600:.1f}h old)"
-            )
-
-            connection.close()
-
-            return cached["data"]
+        return cached["data"]
 
     print("Fetching papers from arXiv...")
 
@@ -121,7 +106,10 @@ def fetch_arxiv():
         },
     )
 
-    with urllib.request.urlopen(request) as response:
+    with urllib.request.urlopen(
+        request,
+        timeout=HTTP_TIMEOUT_SECONDS,
+    ) as response:
         data = response.read()
 
     root = ET.fromstring(data)

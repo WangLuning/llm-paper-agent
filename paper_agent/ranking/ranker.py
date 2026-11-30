@@ -1,33 +1,78 @@
+import re
+
+from paper_agent.config import RESEARCH_INTERESTS
+
+
+# Keyed by the RESEARCH_INTERESTS labels the classifier is told to use.
 RESEARCH_INTEREST_WEIGHTS = {
     "agentic search": 5,
-    "agents": 4,
-    "llm inference": 4,
-    "local llm": 4,
-    "ai coding": 4,
-    "harness": 4,
-    "mcp": 3,
+    "LLM agents": 4,
+    "LLM inference": 4,
+    "local LLMs": 4,
+    "AI coding": 4,
+    "agent harnesses": 4,
+    "MCP": 3,
+}
+
+# Extra spellings seen in older cached classifications.
+TOPIC_ALIASES = {
+    "LLM agents": ["agents", "agent architectures"],
+    "agent harnesses": ["harness", "agent orchestration"],
+    "local LLMs": ["local llm"],
 }
 
 
 def normalize_topic(topic):
-    return topic.strip().lower()
+    return re.sub(r"\s+", " ", str(topic)).strip().lower()
+
+
+def _build_interest_patterns():
+    patterns = {}
+
+    for interest in RESEARCH_INTEREST_WEIGHTS:
+        terms = [
+            interest,
+            *RESEARCH_INTERESTS.get(interest, []),
+            *TOPIC_ALIASES.get(interest, []),
+        ]
+
+        # A term must start at a word boundary but may be followed by
+        # more letters, so "coding agent" also matches "coding agents"
+        # and "harness" matches "harnesses".
+        alternation = "|".join(
+            re.escape(normalize_topic(term))
+            for term in terms
+        )
+
+        patterns[interest] = re.compile(
+            rf"(?<![a-z0-9])(?:{alternation})"
+        )
+
+    return patterns
+
+
+INTEREST_PATTERNS = _build_interest_patterns()
+
+
+def match_interests(topics):
+    matched = set()
+
+    for topic in topics or []:
+        normalized = normalize_topic(topic)
+
+        for interest, pattern in INTEREST_PATTERNS.items():
+            if pattern.search(normalized):
+                matched.add(interest)
+
+    return matched
 
 
 def calculate_topic_score(topics):
-    if not topics:
-        return 0
-
-    score = 0
-
-    for topic in topics:
-        normalized = normalize_topic(topic)
-
-        if normalized in RESEARCH_INTEREST_WEIGHTS:
-            score += RESEARCH_INTEREST_WEIGHTS[
-                normalized
-            ]
-
-    return score
+    # Each interest counts once per paper, however many topics hit it.
+    return sum(
+        RESEARCH_INTEREST_WEIGHTS[interest]
+        for interest in match_interests(topics)
+    )
 
 
 def calculate_ranking_score(analysis, classification):

@@ -3,6 +3,17 @@
 CLASSIFIER_MODEL = "qwen3:4b"
 ANALYST_MODEL = "qwen3:8b"
 
+# Ollama context windows (tokens). Without these, Ollama falls back
+# to its small default and silently truncates long prompts.
+# Lower ANALYST_NUM_CTX if the 8B model runs out of memory.
+CLASSIFIER_NUM_CTX = 8192
+ANALYST_NUM_CTX = 32768
+
+OLLAMA_TIMEOUT_SECONDS = 900
+
+# Network timeout for arXiv, Hugging Face, Anthropic and PDF downloads.
+HTTP_TIMEOUT_SECONDS = 60
+
 
 # Database
 

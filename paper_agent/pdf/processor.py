@@ -1,11 +1,15 @@
 import os
 import re
+import shutil
 import urllib.request
 
 import fitz
 import tiktoken
 
-from paper_agent.config import PDF_DIR
+from paper_agent.config import (
+    HTTP_TIMEOUT_SECONDS,
+    PDF_DIR,
+)
 
 
 def download_pdf(arxiv_id):
@@ -21,13 +25,27 @@ def download_pdf(arxiv_id):
 
     url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
 
+    # Download to a temporary name and rename only when complete,
+    # so an interrupted download never looks like a cached PDF.
+    part_path = pdf_path + ".part"
+
     print("  Downloading PDF...")
 
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "llm-paper-agent/1.0"
+        },
+    )
+
     try:
-        urllib.request.urlretrieve(
-            url,
-            pdf_path
-        )
+        with urllib.request.urlopen(
+            request,
+            timeout=HTTP_TIMEOUT_SECONDS,
+        ) as response, open(part_path, "wb") as output:
+            shutil.copyfileobj(response, output)
+
+        os.replace(part_path, pdf_path)
 
         return pdf_path
 
@@ -36,10 +54,18 @@ def download_pdf(arxiv_id):
             f"  [ERROR] PDF download failed: {error}"
         )
 
-        if os.path.exists(pdf_path):
-            os.remove(pdf_path)
-
         return None
+
+    finally:
+        if os.path.exists(part_path):
+            os.remove(part_path)
+
+
+def discard_pdf(pdf_path):
+    """Delete a cached PDF that could not be read, so it is re-downloaded."""
+
+    if pdf_path and os.path.exists(pdf_path):
+        os.remove(pdf_path)
 
 
 def extract_pdf_text(pdf_path):
@@ -86,3 +112,13 @@ def count_tokens(text):
     tokens = encoder.encode(text)
 
     return len(tokens)
+
+
+def truncate_to_tokens(text, max_tokens):
+    encoder = tiktoken.get_encoding("cl100k_base")
+    tokens = encoder.encode(text)
+
+    if len(tokens) <= max_tokens:
+        return text
+
+    return encoder.decode(tokens[:max_tokens])

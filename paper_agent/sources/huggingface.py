@@ -1,13 +1,16 @@
+import hashlib
 import json
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
 
-import hashlib
-
+from paper_agent.config import (
+    HTTP_TIMEOUT_SECONDS,
+    SOURCE_CACHE_HOURS,
+)
 from paper_agent.database.db import (
     get_connection,
-    get_source_cache,
+    init_database,
+    get_fresh_source_cache,
     save_source_cache,
 )
 
@@ -30,17 +33,26 @@ def fetch_huggingface():
     query_hash = _get_query_hash()
 
     db = get_connection()
+    init_database(db)
 
-    cached = get_source_cache(
+    cached = get_fresh_source_cache(
         db,
         HF_SOURCE,
         query_hash,
+        SOURCE_CACHE_HOURS,
     )
 
     if cached is not None:
+        print(
+            "Using cached Hugging Face results "
+            f"({cached['age'].total_seconds() / 3600:.1f}h old)"
+        )
+
         db.close()
 
         return cached["data"]
+
+    print("Fetching papers from Hugging Face...")
 
     params = urllib.parse.urlencode(
         {
@@ -59,7 +71,7 @@ def fetch_huggingface():
 
     with urllib.request.urlopen(
         request,
-        timeout=15,
+        timeout=HTTP_TIMEOUT_SECONDS,
     ) as response:
         raw_data = json.loads(
             response.read()

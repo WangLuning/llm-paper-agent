@@ -11,6 +11,7 @@ from html.parser import HTMLParser
 from datetime import datetime, timedelta, timezone
 
 from paper_agent.config import (
+    HTTP_TIMEOUT_SECONDS,
     LOOKBACK_HOURS,
     SOURCE_CACHE_HOURS,
 )
@@ -18,7 +19,10 @@ from paper_agent.config import (
 from paper_agent.database.db import (
     get_connection,
     init_database,
-    get_source_cache,
+    get_analysis,
+    get_classification,
+    get_fresh_source_cache,
+    get_paper_summary,
     save_source_cache,
 )
 
@@ -105,6 +109,7 @@ def _fetch_html(url):
     with urllib.request.urlopen(
         request,
         context=context,
+        timeout=HTTP_TIMEOUT_SECONDS,
     ) as response:
 
         return response.read().decode(
@@ -196,39 +201,23 @@ def fetch_anthropic():
     connection = get_connection()
     init_database(connection)
 
-    cached = get_source_cache(
+    cached = get_fresh_source_cache(
         connection,
         "anthropic",
         query_hash,
+        SOURCE_CACHE_HOURS,
     )
 
     if cached is not None:
 
-        fetched_at = datetime.fromisoformat(
-            cached["fetched_at"]
+        print(
+            "Using cached Anthropic results "
+            f"({cached['age'].total_seconds() / 3600:.1f}h old)"
         )
 
-        fetched_at = fetched_at.replace(
-            tzinfo=timezone.utc
-        )
+        connection.close()
 
-        age = (
-            datetime.now(timezone.utc)
-            - fetched_at
-        )
-
-        if age < timedelta(
-            hours=SOURCE_CACHE_HOURS
-        ):
-
-            print(
-                "Using cached Anthropic results "
-                f"({age.total_seconds() / 3600:.1f}h old)"
-            )
-
-            connection.close()
-
-            return cached["data"]
+        return cached["data"]
 
     html = _fetch_html(
         ANTHROPIC_ENGINEERING
@@ -358,3 +347,81 @@ def fetch_anthropic_article(url):
             strip=True,
         )
     )
+
+# Blog posts have no abstract; this much of the article is
+# stored as the summary and shown to the classifier.
+SUMMARY_CHARS = 4000
+
+
+def _article_still_needed(connection, post):
+    """
+    The article text is only needed to classify a post or to
+    analyze a relevant one. Once both are cached, skip the fetch.
+    """
+
+    classification = get_classification(
+        connection,
+        post["source"],
+        post["source_id"],
+    )
+
+    if classification is None:
+        return True
+
+    if not classification.get("relevant"):
+        return False
+
+    return get_analysis(
+        connection,
+        post["source"],
+        post["source_id"],
+    ) is None
+
+
+def prepare_anthropic_posts(connection, posts):
+    """
+    Fill in "text" and "summary" for each post, downloading the
+    article only when it has not been fully processed before.
+    """
+
+    for post in posts:
+
+        cached_summary = get_paper_summary(
+            connection,
+            post["source"],
+            post["source_id"],
+        ).strip()
+
+        if cached_summary and not _article_still_needed(
+            connection,
+            post,
+        ):
+            print(
+                f"[CACHED] Anthropic article: {post['url']}"
+            )
+
+            post["summary"] = cached_summary
+            post["text"] = ""
+
+            continue
+
+        try:
+            post["text"] = fetch_anthropic_article(
+                post["url"]
+            )
+
+        except Exception as error:
+            print(
+                f"[WARN] Anthropic article failed: "
+                f"{post['url']} - {error}"
+            )
+
+            post["text"] = ""
+
+        post["summary"] = (
+            (post.get("summary") or "").strip()
+            or post["text"][:SUMMARY_CHARS]
+            or cached_summary
+        )
+
+    return posts

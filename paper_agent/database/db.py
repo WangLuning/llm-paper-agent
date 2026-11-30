@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import datetime, timedelta, timezone
 
 from paper_agent.config import (
     ANALYSIS_VERSION,
@@ -121,6 +122,31 @@ def save_paper(connection, paper):
     )
 
     connection.commit()
+
+
+def get_paper_summary(
+    connection,
+    source,
+    source_id,
+):
+
+    row = connection.execute(
+        """
+        SELECT summary
+        FROM papers
+        WHERE source = ?
+          AND source_id = ?
+        """,
+        (
+            source,
+            source_id,
+        )
+    ).fetchone()
+
+    if row is None:
+        return ""
+
+    return row[0] or ""
 
 
 def get_classification(
@@ -422,6 +448,19 @@ def save_analysis(
         )
     )
 
+    # A new analysis makes any earlier translation of it stale.
+    connection.execute(
+        """
+        DELETE FROM translations
+        WHERE source = ?
+          AND source_id = ?
+        """,
+        (
+            source,
+            source_id,
+        )
+    )
+
     connection.commit()
 
 
@@ -453,6 +492,43 @@ def get_source_cache(
     return {
         "fetched_at": row[0],
         "data": json.loads(row[1]),
+    }
+
+
+def get_fresh_source_cache(
+    connection,
+    source,
+    query_hash,
+    max_age_hours,
+):
+    """
+    Return the cached entry plus its age, or None if it is
+    missing or older than max_age_hours.
+    """
+
+    cached = get_source_cache(
+        connection,
+        source,
+        query_hash,
+    )
+
+    if cached is None:
+        return None
+
+    fetched_at = datetime.fromisoformat(
+        cached["fetched_at"]
+    ).replace(
+        tzinfo=timezone.utc
+    )
+
+    age = datetime.now(timezone.utc) - fetched_at
+
+    if age >= timedelta(hours=max_age_hours):
+        return None
+
+    return {
+        **cached,
+        "age": age,
     }
 
 

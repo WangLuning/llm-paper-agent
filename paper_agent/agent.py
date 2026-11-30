@@ -1,15 +1,14 @@
-from paper_agent.config import ANALYST_MODEL
+import re
+
+from paper_agent.config import ANALYST_MODEL, ANALYST_NUM_CTX
 from paper_agent.llm.ollama import call_ollama
 
 from paper_agent.sources.anthropic import (
     fetch_anthropic,
-    fetch_anthropic_article,
+    prepare_anthropic_posts,
 )
-
 from paper_agent.sources.arxiv import fetch_arxiv
-from paper_agent.sources.huggingface import (
-    fetch_huggingface,
-)
+from paper_agent.sources.huggingface import fetch_huggingface
 from paper_agent.filtering.classifier import classify_paper
 
 from paper_agent.database.db import (
@@ -25,14 +24,41 @@ from paper_agent.dedup.deduplicator import (
 )
 
 
-ALLOWED_ACTIONS = {
+SEARCH_ACTIONS = [
     "SEARCH_ARXIV",
     "SEARCH_ANTHROPIC",
     "SEARCH_HUGGINGFACE",
-    "STOP",
-}
+]
+
+ALLOWED_ACTIONS = set(SEARCH_ACTIONS) | {"STOP"}
+
+# The agent may not stop before these have been searched.
+REQUIRED_BEFORE_STOP = [
+    "SEARCH_ARXIV",
+    "SEARCH_ANTHROPIC",
+]
 
 MAX_STEPS = 5
+
+# How many relevant papers per search are shown back to the model.
+MAX_FINDINGS_PER_SEARCH = 10
+
+ACTION_PATTERN = re.compile(
+    r"\b(" + "|".join(sorted(ALLOWED_ACTIONS)) + r")\b"
+)
+
+
+def parse_action(text):
+    """Return the first allowed action named in the reply, or None."""
+
+    match = ACTION_PATTERN.search(
+        (text or "").upper()
+    )
+
+    if match is None:
+        return None
+
+    return match.group(1)
 
 
 class AgentState:
@@ -41,15 +67,15 @@ class AgentState:
 
         self.goal = goal
         self.findings = []
-        self.open_questions = []
         self.actions = []
         self.step = 0
 
-        self.searched_arxiv = False
-        self.searched_anthropic = False
-        self.searched_huggingface = False
+        self.searched = set()
 
         self.seen_paper_identities = set()
+
+        # Full records of relevant papers, for analysis and reporting.
+        self.relevant_papers = []
 
 
 class ResearchAgent:
@@ -57,6 +83,47 @@ class ResearchAgent:
     def __init__(self, goal):
 
         self.state = AgentState(goal)
+
+        self.tools = {
+            "SEARCH_ARXIV": self.search_arxiv,
+            "SEARCH_ANTHROPIC": self.search_anthropic,
+            "SEARCH_HUGGINGFACE": self.search_huggingface,
+        }
+
+    # ---------------------------------------------------------
+    # Deciding
+    # ---------------------------------------------------------
+
+    def _next_unsearched(self, actions=SEARCH_ACTIONS):
+
+        for action in actions:
+            if action not in self.state.searched:
+                return action
+
+        return None
+
+    def _format_findings(self):
+
+        if not self.state.findings:
+            return "None yet."
+
+        lines = []
+
+        for finding in self.state.findings:
+            lines.append(
+                f"- {finding['tool']}: "
+                f"{finding['relevant_count']} relevant "
+                f"of {finding['count']} found"
+            )
+
+            for result in finding["results"]:
+                topics = ", ".join(result["topics"])
+
+                lines.append(
+                    f"    * {result['title']} [{topics}]"
+                )
+
+        return "\n".join(lines)
 
     def decide(self):
 
@@ -67,13 +134,13 @@ Goal:
 {self.state.goal}
 
 Step:
-{self.state.step}
+{self.state.step} of {MAX_STEPS}
 
 Findings so far:
-{self.state.findings}
+{self._format_findings()}
 
-Actions already taken:
-{self.state.actions}
+Sources already searched:
+{", ".join(sorted(self.state.searched)) or "none"}
 
 Choose exactly ONE action.
 
@@ -85,7 +152,7 @@ SEARCH_HUGGINGFACE
 STOP
 
 Important:
-- Do not repeat the same search unnecessarily.
+- Do not repeat a search that was already done.
 - If the available evidence is sufficient, choose STOP.
 
 Return ONLY the action name.
@@ -100,14 +167,188 @@ Do not add any other text.
             ANALYST_MODEL,
             prompt,
             json_mode=False,
+            num_ctx=ANALYST_NUM_CTX,
         )
 
-        action = result.strip().upper()
+        return parse_action(result)
 
-        if action not in ALLOWED_ACTIONS:
-            return "STOP"
+    def choose_action(self, proposed):
+        """
+        Turn the model's proposal into an action that makes progress,
+        so a confused reply never wastes a step.
+        """
 
-        return action
+        if proposed is None:
+            fallback = self._next_unsearched() or "STOP"
+
+            return fallback, (
+                f"Could not read the model's action; "
+                f"using {fallback}."
+            )
+
+        if proposed == "STOP":
+            required = self._next_unsearched(
+                REQUIRED_BEFORE_STOP
+            )
+
+            if required is not None:
+                return required, (
+                    f"STOP rejected: {required} must run "
+                    f"before stopping."
+                )
+
+            return "STOP", None
+
+        if proposed in self.state.searched:
+            fallback = self._next_unsearched() or "STOP"
+
+            return fallback, (
+                f"{proposed} was already done; "
+                f"using {fallback}."
+            )
+
+        return proposed, None
+
+    # ---------------------------------------------------------
+    # Tools
+    # ---------------------------------------------------------
+
+    def search_arxiv(self, db):
+
+        print("Tool: fetch_arxiv()")
+
+        return fetch_arxiv()
+
+    def search_huggingface(self, db):
+
+        print("Tool: fetch_huggingface()")
+
+        return fetch_huggingface()
+
+    def search_anthropic(self, db):
+
+        print("Tool: fetch_anthropic()")
+
+        return prepare_anthropic_posts(
+            db,
+            fetch_anthropic(),
+        )
+
+    def _classify(self, db, paper):
+
+        cached = get_classification(
+            db,
+            paper["source"],
+            paper["source_id"],
+        )
+
+        if cached is not None:
+            print(
+                f"  [CLASSIFICATION CACHED] "
+                f"{paper['title']}"
+            )
+
+            return cached
+
+        print(
+            f"  [CLASSIFY 4B] "
+            f"{paper['title']}"
+        )
+
+        try:
+            classification = classify_paper(paper)
+
+        except Exception as exc:
+            print(
+                f"  [WARN] Classification failed: "
+                f"{paper['title']}: {exc}"
+            )
+
+            return None
+
+        save_classification(
+            db,
+            paper["source"],
+            paper["source_id"],
+            classification,
+        )
+
+        return classification
+
+    def run_search(self, action):
+
+        db = get_connection()
+        init_database(db)
+
+        try:
+            papers = self.tools[action](db)
+
+            print(
+                f"Observation: found {len(papers)} items"
+            )
+
+            relevant_papers = []
+
+            for paper in papers:
+                identity = get_paper_identity(paper)
+
+                if identity in self.state.seen_paper_identities:
+                    print(
+                        f"  [DEDUP] Skipping duplicate: "
+                        f"{paper['title']}"
+                    )
+
+                    continue
+
+                self.state.seen_paper_identities.add(identity)
+
+                save_paper(db, paper)
+
+                classification = self._classify(db, paper)
+
+                if classification and classification["relevant"]:
+                    relevant_papers.append(
+                        {
+                            **paper,
+                            "classification": classification,
+                        }
+                    )
+
+        finally:
+            db.close()
+
+        print(
+            f"Relevant after 4B filter: "
+            f"{len(relevant_papers)}"
+        )
+
+        self.state.relevant_papers.extend(relevant_papers)
+
+        # Keep what goes back into the prompt small.
+        self.state.findings.append(
+            {
+                "tool": action,
+                "count": len(papers),
+                "relevant_count": len(relevant_papers),
+                "results": [
+                    {
+                        "title": paper.get("title", ""),
+                        "topics": paper[
+                            "classification"
+                        ].get("topics", []),
+                    }
+                    for paper in relevant_papers[
+                        :MAX_FINDINGS_PER_SEARCH
+                    ]
+                ],
+            }
+        )
+
+        self.state.searched.add(action)
+
+    # ---------------------------------------------------------
+    # Loop
+    # ---------------------------------------------------------
 
     def run(self):
 
@@ -120,376 +361,33 @@ Do not add any other text.
             print(f"Agent step {self.state.step}")
             print("=" * 60)
 
-            action = self.decide()
+            if self._next_unsearched() is None:
+                print("All sources searched; stopping.")
+                break
+
+            action, note = self.choose_action(
+                self.decide()
+            )
+
+            if note:
+                print(note)
 
             print(f"Action: {action}")
 
             self.state.actions.append(action)
 
             if action == "STOP":
-                if not self.state.searched_arxiv:
-                    reason = (
-                        "STOP rejected. "
-                        "The agent must search arXiv before stopping."
-                    )
-
-                    print(reason)
-
-                    self.state.findings.append(
-                        {
-                            "tool": "STOP",
-                            "status": "rejected",
-                            "reason": reason,
-                        }
-                    )
-
-                    continue
-
-                if not self.state.searched_anthropic:
-                    reason = (
-                        "STOP rejected. "
-                        "Anthropic has not been searched yet. "
-                        "Search Anthropic before stopping."
-                    )
-
-                    print(reason)
-
-                    self.state.findings.append(
-                        {
-                            "tool": "STOP",
-                            "status": "rejected",
-                            "reason": reason,
-                        }
-                    )
-
-                    continue
-
                 print("Agent decided to stop.")
                 break
 
-            if action == "SEARCH_ARXIV":
-                print("Tool: fetch_arxiv()")
-
-                papers = fetch_arxiv()
-                db = get_connection()
-
-                print(
-                    f"Observation: found {len(papers)} papers"
-                )
-
-                print("Tool: classify_paper()")
-
-                relevant_papers = []
-                for paper in papers:
-                    identity = get_paper_identity(paper)
-
-                    if identity in self.state.seen_paper_identities:
-                        print(
-                            f"  [DEDUP] Skipping duplicate: "
-                            f"{paper['title']}"
-                        )
-                        continue
-
-                    self.state.seen_paper_identities.add(identity)
-
-                    cached = get_classification(
-                        db,
-                        paper["source"],
-                        paper["source_id"],
-                    )
-
-                    if cached is not None:
-
-                        print(
-                            f"  [CLASSIFICATION CACHED] "
-                            f"{paper['title']}"
-                        )
-
-                        classification = cached
-
-                    else:
-
-                        print(
-                            f"  [CLASSIFY 4B] "
-                            f"{paper['title']}"
-                        )
-
-                        try:
-
-                            classification = classify_paper(
-                                paper
-                            )
-
-                            save_classification(
-                                db,
-                                paper["source"],
-                                paper["source_id"],
-                                classification,
-                            )
-
-                        except Exception as exc:
-
-                            print(
-                                f"  [WARN] Classification failed: "
-                                f"{paper['title']}: {exc}"
-                            )
-
-                            continue
-
-                    if classification["relevant"]:
-                        relevant_papers.append(
-                            {
-                                **paper,
-                                "classification": classification,
-                            }
-                        )
-
-                db.close()
-                print(
-                    f"Relevant papers after 4B filter: "
-                    f"{len(relevant_papers)}"
-                )
-
-                results = []
-
-                for paper in relevant_papers[:10]:
-
-                    results.append(
-                        {
-                            "title": paper.get(
-                                "title",
-                                "",
-                            ),
-                            "published": paper.get(
-                                "published",
-                                "",
-                            ),
-                            "summary": paper.get(
-                                "summary",
-                                "",
-                            )[:500],
-                            "topics": paper[
-                                "classification"
-                            ].get(
-                                "topics",
-                                [],
-                            ),
-                        }
-                    )
-
-                self.state.findings.append(
-                    {
-                        "tool": "SEARCH_ARXIV",
-                        "count": len(papers),
-                        "relevant_count": len(
-                            relevant_papers
-                        ),
-                        "results": results,
-                    }
-                )
-
-                self.state.searched_arxiv = True
-
-                continue
-
-            if action == "SEARCH_HUGGINGFACE":
-                print("Tool: fetch_huggingface()")
-
-                papers = fetch_huggingface()
-                db = get_connection()
-                init_database(db)
-
-                print(
-                    f"Observation: found {len(papers)} papers"
-                )
-
-                relevant_papers = []
-
-                for paper in papers:
-
-                    identity = get_paper_identity(paper)
-
-                    if identity in self.state.seen_paper_identities:
-                        print(
-                            f"  [DEDUP] Skipping duplicate: "
-                            f"{paper['title']}"
-                        )
-                        continue
-
-                    self.state.seen_paper_identities.add(identity)
-
-                    cached = get_classification(
-                        db,
-                        paper["source"],
-                        paper["source_id"],
-                    )
-
-                    if cached is not None:
-                        classification = cached
-
-                    else:
-                        print(
-                            f"[4B] Classifying: "
-                            f"{paper['title']}"
-                        )
-
-                        try:
-                            classification = classify_paper(
-                                paper
-                            )
-
-                        except Exception as exc:
-                            print(
-                                f"  [WARN] Classification failed: "
-                                f"{paper['title']}: {exc}"
-                            )
-                            continue
-
-                        save_classification(
-                            db,
-                            paper["source"],
-                            paper["source_id"],
-                            classification,
-                        )
-
-                    if classification["relevant"]:
-                        relevant_papers.append(
-                            {
-                                **paper,
-                                "classification": classification,
-                            }
-                        )
-
-                db.close()
-
-                print(
-                    f"Relevant papers from Hugging Face: "
-                    f"{len(relevant_papers)}"
-                )
-
-                self.state.findings.append(
-                    {
-                        "tool": "SEARCH_HUGGINGFACE",
-                        "count": len(papers),
-                        "relevant_count": len(
-                            relevant_papers
-                        ),
-                        "results": relevant_papers,
-                    }
-                )
-
-                self.state.searched_huggingface = True
-
-                continue
-
-            if action == "SEARCH_ANTHROPIC":
-                print(
-                    "Tool: fetch_anthropic()"
-                )
-
-                posts = fetch_anthropic()
-
-                db = get_connection()
-                init_database(db)
-
-                new_posts = 0
-                cached_posts = 0
-
-                for post in posts:
-
-                    try:
-                        post["text"] = fetch_anthropic_article(
-                            post["url"]
-                        )
-
-                    except Exception as error:
-                        print(
-                            f"[WARN] Anthropic article failed: "
-                            f"{post['url']} - {error}"
-                        )
-
-                        post["text"] = ""
-
-                    post["source"] = "anthropic"
-
-                    post["source_id"] = post.get(
-                        "source_id",
-                        post["url"],
-                    )
-
-                    post["summary"] = post.get(
-                        "summary",
-                        post.get("text", ""),
-                    )
-
-                    post["published"] = post.get(
-                        "published",
-                        "",
-                    )
-
-                    post["title"] = post.get(
-                        "title",
-                        "",
-                    )
-
-                    post["url"] = post.get(
-                        "url",
-                        "",
-                    )
-
-                    existing = db.execute(
-                        """
-                        SELECT 1
-                        FROM papers
-                        WHERE source = ?
-                          AND source_id = ?
-                        """,
-                        (
-                            post["source"],
-                            post["source_id"],
-                        ),
-                    ).fetchone()
-
-                    if existing:
-                        cached_posts += 1
-
-                    else:
-                        save_paper(
-                            db,
-                            post,
-                        )
-
-                        new_posts += 1
-
-                db.close()
-
-                observation = (
-                    f"found {len(posts)} Anthropic posts; "
-                    f"{cached_posts} cached, "
-                    f"{new_posts} new"
-                )
-
-                print(
-                    f"Observation: {observation}"
-                )
-
-                self.state.findings.append(
-                    {
-                        "tool": "SEARCH_ANTHROPIC",
-                        "status": "success",
-                        "count": len(posts),
-                        "cached": cached_posts,
-                        "new": new_posts,
-                    }
-                )
-
-                self.state.searched_anthropic = True
-
-                continue
+            self.run_search(action)
 
         print()
         print("=" * 60)
-        print("Agent finished")
+        print(
+            f"Agent finished: "
+            f"{len(self.state.relevant_papers)} relevant papers"
+        )
         print("=" * 60)
 
         return self.state

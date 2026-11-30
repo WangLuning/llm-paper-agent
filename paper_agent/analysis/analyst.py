@@ -1,43 +1,20 @@
 import json
-import urllib.request
 
 from paper_agent.config import (
     ANALYST_MODEL,
+    ANALYST_NUM_CTX,
+    MAX_DIRECT_TOKENS,
     RESEARCH_INTERESTS,
 )
-
-
-OLLAMA_API = "http://127.0.0.1:11434/api/chat"
+from paper_agent.llm.ollama import call_ollama as _call_ollama
+from paper_agent.pdf.processor import truncate_to_tokens
 
 
 def call_ollama(prompt):
-    payload = {
-        "model": ANALYST_MODEL,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt,
-            }
-        ],
-        "stream": False,
-        "format": "json",
-    }
-
-    data = json.dumps(payload).encode("utf-8")
-
-    request = urllib.request.Request(
-        OLLAMA_API,
-        data=data,
-        headers={
-            "Content-Type": "application/json"
-        }
-    )
-
-    with urllib.request.urlopen(request) as response:
-        result = json.loads(response.read())
-
-    return json.loads(
-        result["message"]["content"]
+    return _call_ollama(
+        ANALYST_MODEL,
+        prompt,
+        num_ctx=ANALYST_NUM_CTX,
     )
 
 
@@ -198,6 +175,13 @@ def normalize_analysis(result):
 
 
 def analyze_paper(paper, full_text):
+    # Keep the prompt inside ANALYST_NUM_CTX instead of letting
+    # Ollama drop part of it silently.
+    full_text = truncate_to_tokens(
+        full_text,
+        MAX_DIRECT_TOKENS,
+    )
+
     interests = ", ".join(
         RESEARCH_INTERESTS.keys()
     )

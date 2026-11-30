@@ -10,12 +10,13 @@ from paper_agent.sources.arxiv import fetch_arxiv
 from paper_agent.sources.huggingface import fetch_huggingface
 from paper_agent.sources.anthropic import (
     fetch_anthropic,
-    fetch_anthropic_article,
+    prepare_anthropic_posts,
 )
 
 from paper_agent.filtering.classifier import classify_paper
 
 from paper_agent.pdf.processor import (
+    discard_pdf,
     download_pdf,
     extract_pdf_text,
     count_tokens,
@@ -43,7 +44,6 @@ from paper_agent.database.db import (
 )
 
 from paper_agent.ranking.ranker import rank_papers
-from paper_agent.reporting.report import generate_report
 
 
 def pipeline_main():
@@ -69,19 +69,10 @@ def pipeline_main():
 
     papers.extend(huggingface_papers)
 
-    anthropic_posts = fetch_anthropic()
-
-    for post in anthropic_posts:
-        try:
-            post["text"] = fetch_anthropic_article(
-                post["url"]
-            )
-        except Exception as error:
-            print(
-                f"[WARN] Anthropic article failed: "
-                f"{post['url']} - {error}"
-            )
-            post["text"] = ""
+    anthropic_posts = prepare_anthropic_posts(
+        connection,
+        fetch_anthropic(),
+    )
 
     papers.extend(anthropic_posts)
 
@@ -103,12 +94,6 @@ def pipeline_main():
 
     cached_classifications = 0
     new_classifications = 0
-
-    cached_analyses = 0
-    new_analyses = 0
-    successful_analyses = 0
-    failed_analyses = 0
-    skipped_analyses = 0
 
     # ---------------------------------------------------------
     # Classification
@@ -202,6 +187,26 @@ def pipeline_main():
         f"{len(relevant_papers)}"
     )
 
+    analyze_rank_and_report(
+        connection,
+        relevant_papers,
+    )
+
+    connection.close()
+
+
+def analyze_rank_and_report(connection, relevant_papers):
+    """
+    Analyze relevant papers, rank them, and write the English
+    and Chinese reports. Shared by pipeline and agent modes.
+    """
+
+    cached_analyses = 0
+    new_analyses = 0
+    successful_analyses = 0
+    failed_analyses = 0
+    skipped_analyses = 0
+
     # ---------------------------------------------------------
     # Analysis
     # ---------------------------------------------------------
@@ -284,6 +289,9 @@ def pipeline_main():
                     f"{error}"
                 )
 
+                # Likely a corrupt file; fetch it fresh next run.
+                discard_pdf(pdf_path)
+
                 continue
 
         else:
@@ -334,7 +342,8 @@ def pipeline_main():
         else:
 
             print(
-                "  [LONG] Paper requires chunking"
+                f"  [LONG] Truncating to first "
+                f"{MAX_DIRECT_TOKENS:,} tokens"
             )
 
         # Analyze with Qwen 8B
@@ -589,8 +598,6 @@ def pipeline_main():
         f"{chinese_report}"
     )
 
-    connection.close()
-
 
 def main():
 
@@ -623,7 +630,17 @@ def main():
             args.goal
         )
 
-        agent.run()
+        state = agent.run()
+
+        connection = get_connection()
+        init_database(connection)
+
+        analyze_rank_and_report(
+            connection,
+            state.relevant_papers,
+        )
+
+        connection.close()
 
 
 if __name__ == "__main__":

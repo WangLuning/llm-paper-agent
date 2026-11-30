@@ -1,45 +1,15 @@
-import json
-import urllib.request
-
-from paper_agent.config import ANALYST_MODEL
-
-
-OLLAMA_API = "http://127.0.0.1:11434/api/chat"
+from paper_agent.config import (
+    ANALYST_MODEL,
+    ANALYST_NUM_CTX,
+)
+from paper_agent.llm.ollama import call_ollama as _call_ollama
 
 
 def call_ollama(prompt):
-    payload = {
-        "model": ANALYST_MODEL,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt,
-            }
-        ],
-        "stream": False,
-        "format": "json",
-    }
-
-    data = json.dumps(
-        payload,
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-    request = urllib.request.Request(
-        OLLAMA_API,
-        data=data,
-        headers={
-            "Content-Type": "application/json"
-        },
-    )
-
-    with urllib.request.urlopen(request) as response:
-        result = json.loads(
-            response.read()
-        )
-
-    return json.loads(
-        result["message"]["content"]
+    return _call_ollama(
+        ANALYST_MODEL,
+        prompt,
+        num_ctx=ANALYST_NUM_CTX,
     )
 
 

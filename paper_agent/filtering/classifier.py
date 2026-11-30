@@ -1,44 +1,41 @@
-import json
-import urllib.request
+from paper_agent.config import (
+    CLASSIFIER_MODEL,
+    CLASSIFIER_NUM_CTX,
+    RESEARCH_INTERESTS,
+)
+from paper_agent.llm.ollama import call_ollama as _call_ollama
 
-from paper_agent.config import CLASSIFIER_MODEL
+
+# Anthropic posts have no abstract; classify on the
+# start of the article text instead.
+MAX_FALLBACK_SUMMARY_CHARS = 4000
 
 
-OLLAMA_API = "http://127.0.0.1:11434/api/chat"
+def get_classification_text(paper):
+    summary = (paper.get("summary") or "").strip()
+
+    if summary:
+        return summary
+
+    return (paper.get("text") or "").strip()[
+        :MAX_FALLBACK_SUMMARY_CHARS
+    ]
 
 
 def call_ollama(prompt):
-    payload = {
-        "model": CLASSIFIER_MODEL,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt,
-            }
-        ],
-        "stream": False,
-        "format": "json",
-    }
-
-    data = json.dumps(payload).encode("utf-8")
-
-    request = urllib.request.Request(
-        OLLAMA_API,
-        data=data,
-        headers={
-            "Content-Type": "application/json"
-        }
-    )
-
-    with urllib.request.urlopen(request) as response:
-        result = json.loads(response.read())
-
-    return json.loads(
-        result["message"]["content"]
+    return _call_ollama(
+        CLASSIFIER_MODEL,
+        prompt,
+        num_ctx=CLASSIFIER_NUM_CTX,
     )
 
 
 def classify_paper(paper):
+    topic_labels = "\n".join(
+        f"- {label}"
+        for label in RESEARCH_INTERESTS
+    )
+
     prompt = f"""
 You are a paper relevance classifier.
 
@@ -82,7 +79,13 @@ Paper title:
 {paper["title"]}
 
 Paper abstract:
-{paper["summary"]}
+{get_classification_text(paper)}
+
+For "topics", use these exact labels whenever they apply:
+{topic_labels}
+
+If the paper is relevant but none of those labels fit, use one or two
+short labels of your own (for example "LLM reasoning" or "RAG").
 
 Return ONLY valid JSON with exactly these two fields:
 

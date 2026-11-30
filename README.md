@@ -1,606 +1,187 @@
 # LLM Paper Agent
 
+A local research pipeline that finds recent LLM papers, filters them for relevance, analyzes the relevant ones, ranks them against your research interests, and writes a daily HTML digest in English and Chinese.
 
-
-A local research pipeline for discovering, filtering, analyzing, ranking, and reporting recent LLM research papers.
-
-
-
-The pipeline collects papers from multiple sources, removes cross-source duplicates, uses a small local LLM for relevance classification, uses a larger local LLM for paper analysis, caches results in SQLite, and generates a ranked English research report.
-
-
+Everything runs on your own machine: models are served by [Ollama](https://ollama.com), and results are cached in SQLite so each paper is only processed once.
 
 ## Features
 
+- **Three sources:** arXiv, Hugging Face Daily Papers, and the Anthropic Engineering blog
+- **Cross-source deduplication** by normalized arXiv ID
+- **Two-model design:** a small model (Qwen3 4B) screens for relevance; a larger one (Qwen3 8B) reads the full paper
+- **Full-text analysis** of arXiv PDFs and Anthropic articles
+- **Ranking** by the analyst's importance score plus weights for your research interests
+- **Reports** in English and Simplified Chinese
+- **SQLite caching** of fetches, classifications, analyses, and translations
+- **Daily scheduling** on Windows via Task Scheduler
 
-
-\* Fetch recent papers from:
-
-
-
-&#x20; \* arXiv
-
-&#x20; \* Hugging Face Papers
-
-&#x20; \* Anthropic Engineering
-
-\* Cross-source deduplication
-
-\* Local LLM-based paper relevance classification
-
-\* Local LLM-based paper analysis
-
-\* SQLite caching for classifications and analyses
-
-\* Automatic reuse of previously analyzed papers
-
-\* PDF downloading and text extraction for arXiv papers
-
-\* Hugging Face → arXiv PDF fallback when an arXiv ID is available
-
-\* Paper ranking
-
-\* English HTML report generation
-
-\* Daily automated execution on Windows
-
-
-
-## Pipeline
-
-
+## How it works
 
 ```text
-
-&#x20;                   ┌─────────────┐
-
-&#x20;                   │   arXiv     │
-
-&#x20;                   └──────┬──────┘
-
-&#x20;                          │
-
-&#x20;                   ┌──────▼──────┐
-
-&#x20;                   │ HuggingFace │
-
-&#x20;                   └──────┬──────┘
-
-&#x20;                          │
-
-&#x20;                   ┌──────▼──────┐
-
-&#x20;                   │  Anthropic  │
-
-&#x20;                   └──────┬──────┘
-
-&#x20;                          │
-
-&#x20;                          ▼
-
-&#x20;                   ┌─────────────┐
-
-&#x20;                   │    Dedup    │
-
-&#x20;                   └──────┬──────┘
-
-&#x20;                          │
-
-&#x20;                          ▼
-
-&#x20;                 ┌─────────────────┐
-
-&#x20;                 │ 4B Classifier   │
-
-&#x20;                 │ LLM relevance   │
-
-&#x20;                 └────────┬────────┘
-
-&#x20;                          │
-
-&#x20;                   Relevant papers
-
-&#x20;                          │
-
-&#x20;                          ▼
-
-&#x20;                 ┌─────────────────┐
-
-&#x20;                 │ 8B Analyst      │
-
-&#x20;                 │ Paper analysis  │
-
-&#x20;                 └────────┬────────┘
-
-&#x20;                          │
-
-&#x20;                          ▼
-
-&#x20;                 ┌─────────────────┐
-
-&#x20;                 │    Ranking      │
-
-&#x20;                 └────────┬────────┘
-
-&#x20;                          │
-
-&#x20;                          ▼
-
-&#x20;                 ┌─────────────────┐
-
-&#x20;                 │  HTML Report    │
-
-&#x20;                 └─────────────────┘
-
+  arXiv      Hugging Face      Anthropic Engineering
+    │              │                    │
+    └──────────────┼────────────────────┘
+                   ▼
+            Deduplicate by arXiv ID
+                   ▼
+       Classify relevance (Qwen3 4B)
+                   ▼  relevant papers only
+     Analyze full text (Qwen3 8B)
+                   ▼
+   Rank: importance + interest weights
+                   ▼
+   English report ──► translate ──► Chinese report
 ```
 
+1. **Fetch.** Papers from the last 7 days are collected from each source. Source responses are cached for 24 hours.
+2. **Deduplicate.** The same arXiv paper found in more than one source is kept once, preferring arXiv, then Hugging Face, then Anthropic.
+3. **Classify.** Qwen3 4B reads the title and abstract (or the start of the article for blog posts) and decides whether the paper's main contribution is about LLMs or LLM agents themselves. It tags each relevant paper with topic labels taken from your research interests.
+4. **Analyze.** For relevant papers, the PDF (or article) is downloaded and its text is sent to Qwen3 8B, which returns a summary, key idea, novelty, results, limitations, and an importance score from 1 to 5. Text beyond `MAX_DIRECT_TOKENS` is truncated.
+5. **Rank.** Score = `importance × 5` + the weight of each research interest the paper matches.
+6. **Report.** An English report is written, each analysis is translated, and a Chinese report is written.
 
+Every step checks the cache first, so a daily run only spends model time on new papers.
 
 ## Requirements
 
-
-
-\* Python 3.13+
-
-\* Ollama
-
-\* Qwen3 4B
-
-\* Qwen3 8B
-
-
-
-Python dependencies are listed in `requirements.txt`.
-
+- Windows (for the scheduled run; the pipeline itself is plain Python)
+- Python 3.13+
+- [Ollama](https://ollama.com) with the `qwen3:4b` and `qwen3:8b` models
+- A GPU is strongly recommended. With the default 32k context, Qwen3 8B needs roughly 10 GB of VRAM to run fully on the GPU. See [Configuration](#configuration) to lower it.
 
 ## Installation
 
-
-Clone the repository and create a virtual environment:
-
-
+Create a virtual environment and install the dependencies:
 
 ```powershell
-
 python -m venv .venv
-
-```
-
-
-
-Activate it:
-
-
-
-```powershell
-
-.\\.venv\\Scripts\\Activate.ps1
-
-```
-
-
-
-Install dependencies:
-
-
-
-```powershell
-
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
 ```
 
-
-
-## Ollama Setup
-
-
-
-Install Ollama and make sure the required models are available locally.
-
-
-
-For example:
-
-
+Pull the models:
 
 ```powershell
-
 ollama pull qwen3:4b
-
 ollama pull qwen3:8b
-
 ```
 
+The pipeline talks to the Ollama server at `http://127.0.0.1:11434`, so make sure Ollama is running before you start.
 
+## Usage
 
-The pipeline communicates with the local Ollama server at:
-
-
-
-```text
-
-http://127.0.0.1:11434
-
-```
-
-
-
-Ollama is a local model runtime and is not a Python dependency.
-
-
-
-## Running
-
-
-
-Run the main pipeline:
-
-
+Run the pipeline:
 
 ```powershell
-
 python main.py
-
 ```
 
+Reports are written to `reports/paper_report_<date>.html` and `reports/paper_report_<date>_zh.html`.
 
+### Agent mode
 
-The pipeline will:
+As an experiment, the model can also decide which sources to search:
 
+```powershell
+python main.py --mode agent --goal "Find the most important recent LLM agent research"
+```
 
+The agent picks one source per step, for up to 5 steps. It must search arXiv and Anthropic before it is allowed to stop, and unreadable or repeated choices fall back to the next unsearched source. Its relevant papers then go through the same analysis, ranking, and report steps as the pipeline.
 
-1\. Fetch recent papers from all configured sources.
+The pipeline is the recommended mode: it always covers every source, so results are predictable.
 
-2\. Deduplicate papers across sources.
+## Configuration
 
-3\. Save paper metadata to SQLite.
+Settings live in [`paper_agent/config.py`](paper_agent/config.py).
 
-4\. Classify papers using Qwen3 4B.
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `CLASSIFIER_MODEL` | `qwen3:4b` | Relevance classifier |
+| `ANALYST_MODEL` | `qwen3:8b` | Paper analysis, translation, and agent decisions |
+| `CLASSIFIER_NUM_CTX` | `8192` | Context window for the classifier, in tokens |
+| `ANALYST_NUM_CTX` | `32768` | Context window for the analyst, in tokens |
+| `MAX_DIRECT_TOKENS` | `20000` | Paper text beyond this is truncated before analysis |
+| `LOOKBACK_HOURS` | `168` | How far back to collect papers (7 days) |
+| `MAX_PAPERS` | `50` | Maximum arXiv results per run |
+| `SOURCE_CACHE_HOURS` | `24` | How long fetched source listings are reused |
+| `HTTP_TIMEOUT_SECONDS` | `60` | Timeout for downloads |
+| `OLLAMA_TIMEOUT_SECONDS` | `900` | Timeout for a single model call |
+| `ANALYSIS_VERSION` | `2` | Increase to re-analyze every paper |
+| `RESEARCH_INTERESTS` | | Your interests, used for topic labels and ranking |
 
-5\. Analyze relevant papers using Qwen3 8B.
+The context windows matter. Without them, Ollama falls back to its small default and silently drops most of a long paper.
 
-6\. Reuse cached classifications and analyses when available.
+If the 8B model doesn't fit in your GPU's memory, Ollama runs part of it on the CPU, which is much slower. In that case, lower `ANALYST_NUM_CTX` to `16384` and `MAX_DIRECT_TOKENS` to about `12000`.
 
-7\. Rank analyzed papers.
-
-8\. Generate an English HTML report.
-
-
+Interest weights for ranking are in [`paper_agent/ranking/ranker.py`](paper_agent/ranking/ranker.py). Keep their names in sync with the keys of `RESEARCH_INTERESTS`.
 
 ## Caching
 
+All state is kept in `papers.db` (SQLite, not committed to Git):
 
+| Table | Contents |
+| --- | --- |
+| `papers` | Title, summary, publish date, and URL of every candidate |
+| `classifications` | Relevance decision and topic labels |
+| `analyses` | The 8B analysis and the `ANALYSIS_VERSION` it was made with |
+| `translations` | Chinese translation of each analysis |
+| `source_cache` | Raw source listings, reused for `SOURCE_CACHE_HOURS` |
 
-The project uses SQLite to avoid repeatedly processing the same papers.
+Cached results are reused automatically:
 
+- Re-analyzing a paper clears its old translation.
+- Anthropic articles are only downloaded again when the article text is still needed.
+- PDFs are kept in `pdfs/`. An incomplete download is never cached, and a PDF that can't be read is deleted so it is downloaded again on the next run.
 
+To redo one stage, delete the matching rows from the database. To re-analyze everything, increase `ANALYSIS_VERSION`.
 
-Cached data includes:
+## Daily scheduled run on Windows
 
+[`run_daily.bat`](run_daily.bat) runs the pipeline with the project's virtual environment and appends output to `logs/daily.log`.
 
+To schedule it:
 
-\* Paper metadata
+1. Press `Win + R`, enter `taskschd.msc`, and open Task Scheduler.
+2. Choose **Create Basic Task** and name it, for example, `LLM Paper Agent Daily`.
+3. Set the trigger to **Daily** and pick a time when the GPU is otherwise free.
+4. Set the action to **Start a program** and select `run_daily.bat` in your clone.
+5. Right-click the task and choose **Run** to check that it works.
 
-\* Relevance classifications
-
-\* Paper analyses
-
-\* Translations where applicable
-
-
-
-When the pipeline is run again, previously processed papers can be reused instead of being sent through the LLM again.
-
-
-
-This makes daily execution substantially cheaper and faster.
-
-
-
-## Deduplication
-
-
-
-Papers are deduplicated across sources using a normalized paper identity.
-
-
-
-For arXiv papers, the arXiv ID is normalized before comparison.
-
-
-
-For example:
-
-
-
-```text
-
-arxiv:2608.26005
-
-huggingface:2608.26005
-
-```
-
-
-
-can be recognized as the same underlying arXiv paper when the Hugging Face entry contains the corresponding arXiv identifier.
-
-
-
-This prevents the same paper from being classified and analyzed twice.
-
-
-
-## Analysis
-
-
-
-Relevant papers are passed to the Qwen3 8B analyst.
-
-
-
-For arXiv-based papers, the pipeline downloads the PDF and extracts its text.
-
-
-
-For Hugging Face papers with an arXiv ID, the same arXiv PDF path is used.
-
-
-
-Anthropic Engineering articles use their extracted article text.
-
-
-
-Papers within the configured token limit are analyzed directly. Longer papers can use the project's chunking path.
-
-
-
-## Ranking
-
-
-
-Only papers with:
-
-
-
-\* a successful relevance classification, and
-
-\* a successful analysis
-
-
-
-are passed to the ranking stage.
-
-
-
-Papers without an analysis are skipped rather than being assigned an artificial score.
-
-
-
-## Output
-
-
-
-Generated reports are stored under:
-
-
-
-```text
-
-reports/
-
-```
-
-
-
-The daily execution log is stored under:
-
-
-
-```text
-
-logs/
-
-```
-
-
-
-Downloaded PDFs are stored under:
-
-
-
-```text
-
-pdfs/
-
-```
-
-
-
-The SQLite database is stored locally and is not committed to Git.
-
-
-
-## Daily Scheduled Run on Windows
-
-
-
-The repository includes:
-
-
-
-```text
-
-run\_daily.bat
-
-```
-
-
-
-The script uses the project's local virtual environment and does not contain a machine-specific absolute path.
-
-
-
-To schedule the pipeline:
-
-
-
-1\. Open Windows Task Scheduler:
-
-
-
-```text
-
-Win + R → taskschd.msc
-
-```
-
-
-
-2\. Create a Basic Task.
-
-3\. Use a name such as:
-
-
-
-```text
-
-LLM Paper Agent Daily
-
-```
-
-
-
-4\. Set the trigger to \*\*Daily\*\*.
-
-5\. Set the action to \*\*Start a program\*\*.
-
-6\. Select the local `run\_daily.bat` file from the cloned repository.
-
-
-
-The absolute path to the repository is configured in Windows Task Scheduler and should not be committed to Git.
-
-
-
-The task can be run manually from Task Scheduler to verify the setup.
-
-
-
-Logs can be monitored with:
-
-
+Follow the log while it runs:
 
 ```powershell
-
-Get-Content .\\logs\\daily.log -Tail 30 -Wait
-
+Get-Content .\logs\daily.log -Tail 30 -Wait
 ```
 
-
-
-\## Project Structure
-
-
+## Project structure
 
 ```text
-
 llm-paper-agent/
-
-│
-
-├── main.py
-
+├── main.py                  # Pipeline and agent entry point
+├── run_daily.bat            # Windows scheduled-run wrapper
 ├── requirements.txt
-
-├── run\_daily.bat
-
-├── README.md
-
-│
-
-├── paper\_agent/
-
-│   ├── analysis/
-
-│   ├── database/
-
-│   ├── dedup/
-
-│   ├── filtering/
-
-│   ├── llm/
-
-│   ├── pdf/
-
-│   ├── ranking/
-
-│   ├── reporting/
-
-│   └── sources/
-
-│       ├── arxiv.py
-
-│       ├── huggingface.py
-
-│       └── anthropic.py
-
-│
-
+├── paper_agent/
+│   ├── config.py            # All settings
+│   ├── agent.py             # Agent mode
+│   ├── sources/             # arXiv, Hugging Face, Anthropic fetchers
+│   ├── dedup/               # Cross-source deduplication
+│   ├── filtering/           # Relevance classifier (4B)
+│   ├── pdf/                 # PDF download, text extraction, token counting
+│   ├── analysis/            # Paper analyst (8B)
+│   ├── ranking/             # Ranking and interest weights
+│   ├── reporting/           # HTML reports and Chinese translation
+│   ├── llm/                 # Shared Ollama client
+│   └── database/            # SQLite schema and cache access
 └── tests/
-
 ```
 
-
-
-Runtime-generated files such as the SQLite database, downloaded PDFs, reports, logs, virtual environments, and legacy code are excluded from Git.
-
-
+The database, PDFs, reports, logs, and virtual environment are created at runtime and excluded from Git.
 
 ## Tests
 
-
-
-Run the test suite with:
-
-
+The tests don't need Ollama or network access; model calls and downloads are faked.
 
 ```powershell
-
+pip install pytest
 python -m pytest -q
-
 ```
-
-
-
-## Current Design
-
-
-
-The project intentionally uses a deterministic pipeline rather than an autonomous research agent.
-
-
-
-The current design prioritizes:
-
-
-
-\* predictable source coverage
-
-\* reproducible processing
-
-\* caching
-
-\* cross-source deduplication
-
-\* local inference
-
-\* reliable report generation
-
-
-
-An experimental agent implementation exists separately, but the primary workflow is currently the pipeline.
-
-
-

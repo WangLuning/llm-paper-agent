@@ -3,7 +3,7 @@ import re
 import shutil
 import urllib.request
 
-import fitz
+import pymupdf
 import tiktoken
 
 from paper_agent.config import (
@@ -71,7 +71,7 @@ def discard_pdf(pdf_path):
 def extract_pdf_text(pdf_path):
     print("  Extracting PDF text...")
 
-    document = fitz.open(pdf_path)
+    document = pymupdf.open(pdf_path)
 
     pages = []
 

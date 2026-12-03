@@ -1,32 +1,22 @@
 import json
 
 from paper_agent.config import (
-    ANALYST_MODEL,
-    ANALYST_NUM_CTX,
     MAX_DIRECT_TOKENS,
     RESEARCH_INTERESTS,
 )
-from paper_agent.llm.ollama import call_ollama as _call_ollama
+from paper_agent.llm.provider import call_model
 from paper_agent.pdf.processor import truncate_to_tokens
-
-
-def call_ollama(prompt):
-    return _call_ollama(
-        ANALYST_MODEL,
-        prompt,
-        num_ctx=ANALYST_NUM_CTX,
-    )
 
 
 def normalize_analysis(result):
     """
-    Convert slightly different Qwen output formats
+    Convert slightly different model output formats
     into the standard analysis schema used by the database.
     """
 
     if not isinstance(result, dict):
         raise ValueError(
-            "Qwen returned a non-dictionary result"
+            "Analyst returned a non-dictionary result"
         )
 
     # ---------------------------------------------------------
@@ -163,11 +153,11 @@ def normalize_analysis(result):
             missing.append(field)
 
     if missing:
-        print("  [DEBUG] Raw Qwen response:")
+        print("  [DEBUG] Raw analyst response:")
         print(result)
 
         raise ValueError(
-            f"Qwen response still missing usable fields: "
+            f"Analyst response still missing usable fields: "
             f"{missing}"
         )
 
@@ -208,6 +198,7 @@ The user's research interests are:
 {interests}
 
 Pay particular attention to:
+- how reusable agent skills are acquired, stored, selected, composed, or evaluated
 - agentic search
 - LLM agents
 - MCP
@@ -241,10 +232,14 @@ IMPORTANT:
 - Use "importance", not "importance_rating".
 - Keep all six fields.
 - "importance" must be an integer from 1 to 5.
+- Score importance for research on reusable LLM agent skills. Use 5 for a
+  substantial advance backed by strong comparisons and evidence across tasks.
+  Use 3 for incremental progress or limited experimental evidence. Use 1 for
+  incidental relevance. Use 2 and 4 for intermediate cases.
 - Do not invent information.
 - Base your analysis on the paper text.
 """
 
-    result = call_ollama(prompt)
+    result = call_model(prompt)
 
     return normalize_analysis(result)

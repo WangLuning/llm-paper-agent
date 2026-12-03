@@ -10,6 +10,7 @@ from paper_agent.config import (
     HTTP_TIMEOUT_SECONDS,
     LOOKBACK_HOURS,
     MAX_PAPERS,
+    RESEARCH_INTERESTS,
     SOURCE_CACHE_HOURS,
 )
 
@@ -25,22 +26,21 @@ ARXIV_API = "https://export.arxiv.org/api/query"
 
 
 def build_arxiv_query():
+    skills = " OR ".join(
+        f'{field}:"{term}"'
+        for term in RESEARCH_INTERESTS["agent skills"]
+        for field in ("ti", "abs")
+    )
+    agents = " OR ".join(
+        f'{field}:"{term}"'
+        for term in (
+            "agent", "agents", "agentic", "LLM", "LLMs", "language model",
+        )
+        for field in ("ti", "abs")
+    )
     return (
-        "(cat:cs.CL OR cat:cs.AI OR cat:cs.LG OR "
-        "cat:cs.CV OR cat:stat.ML OR cat:cs.DC)"
-        " AND "
-        "("
-        'all:"agentic search" OR '
-        'all:"deep research" OR '
-        'all:"research agent" OR '
-        'all:"search agent" OR '
-        'all:"web agent" OR '
-        'all:"tool-using agent" OR '
-        'all:"agentic retrieval" OR '
-        'all:"LLM agent" OR '
-        'all:"AI agent" OR '
-        'all:"MCP"'
-        ")"
+        "(cat:cs.CL OR cat:cs.AI OR cat:cs.LG OR cat:cs.SE OR cat:cs.IR)"
+        f" AND ({skills}) AND ({agents})"
     )
 
 

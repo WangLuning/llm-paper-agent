@@ -52,6 +52,16 @@ def test_calculate_ranking_score():
     assert score == 32
 
 
+def test_agent_skills_rank_above_adjacent_research():
+    skills = calculate_ranking_score(
+        {"importance": 3}, {"topics": ["agent skills"]}
+    )
+    adjacent = calculate_ranking_score(
+        {"importance": 5}, {"topics": ["LLM agents", "MCP", "agent harnesses"]}
+    )
+    assert skills > adjacent
+
+
 def test_rank_papers():
     papers = [
         {

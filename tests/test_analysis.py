@@ -11,12 +11,12 @@ def test_analyze_paper(monkeypatch):
         "importance": 4,
     }
 
-    def fake_call_ollama(prompt):
+    def fake_call_model(prompt):
         return expected
 
     monkeypatch.setattr(
-        "paper_agent.analysis.analyst.call_ollama",
-        fake_call_ollama,
+        "paper_agent.analysis.analyst.call_model",
+        fake_call_model,
     )
 
     paper = {

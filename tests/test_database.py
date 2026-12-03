@@ -107,6 +107,11 @@ def test_save_and_get_classification():
 
     assert result == classification
 
+    connection.execute(
+        "UPDATE classifications SET classification_version = 1"
+    )
+    assert get_classification(connection, "arxiv", paper["source_id"]) is None
+
     connection.close()
 
 

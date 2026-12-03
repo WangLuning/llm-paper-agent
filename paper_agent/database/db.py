@@ -1,14 +1,23 @@
+import hashlib
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from paper_agent.config import (
     ANALYSIS_VERSION,
+    CLASSIFICATION_VERSION,
     DATABASE_PATH,
+    get_llm_models,
+    get_llm_provider,
 )
 
 
 def get_connection():
+    provider = get_llm_provider()
+    if provider == "openai":
+        models = json.dumps(get_llm_models(provider)).encode("utf-8")
+        model_key = hashlib.sha256(models).hexdigest()[:12]
+        return sqlite3.connect(f"papers-openai-{model_key}.db")
     return sqlite3.connect(DATABASE_PATH)
 
 
@@ -34,6 +43,7 @@ def init_database(connection):
             topics TEXT NOT NULL,
             reason TEXT NOT NULL,
             classified_at TEXT NOT NULL,
+            classification_version INTEGER NOT NULL DEFAULT 1,
             PRIMARY KEY (source, source_id),
             FOREIGN KEY (source, source_id)
                 REFERENCES papers(source, source_id)
@@ -84,7 +94,14 @@ def init_database(connection):
         )
     """)
 
-    connection.commit()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        columns = connection.execute("PRAGMA table_info(classifications)")
+        if not any(column[1] == "classification_version" for column in columns):
+            connection.execute("""
+                ALTER TABLE classifications
+                ADD COLUMN classification_version INTEGER NOT NULL DEFAULT 1
+            """)
 
 
 def save_paper(connection, paper):
@@ -164,10 +181,12 @@ def get_classification(
         FROM classifications
         WHERE source = ?
           AND source_id = ?
+          AND classification_version = ?
         """,
         (
             source,
             source_id,
+            CLASSIFICATION_VERSION,
         )
     )
 
@@ -198,16 +217,18 @@ def save_classification(
             relevant,
             topics,
             reason,
-            classified_at
+            classified_at,
+            classification_version
         )
-        VALUES (?, ?, ?, ?, ?, datetime('now'))
+        VALUES (?, ?, ?, ?, ?, datetime('now'), ?)
 
         ON CONFLICT(source, source_id)
         DO UPDATE SET
             relevant = excluded.relevant,
             topics = excluded.topics,
             reason = excluded.reason,
-            classified_at = excluded.classified_at
+            classified_at = excluded.classified_at,
+            classification_version = excluded.classification_version
         """,
         (
             source,
@@ -218,6 +239,7 @@ def save_classification(
                 ensure_ascii=False,
             ),
             classification.get("reason", ""),
+            CLASSIFICATION_VERSION,
         )
     )
 

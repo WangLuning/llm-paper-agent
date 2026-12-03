@@ -1,16 +1,4 @@
-from paper_agent.config import (
-    ANALYST_MODEL,
-    ANALYST_NUM_CTX,
-)
-from paper_agent.llm.ollama import call_ollama as _call_ollama
-
-
-def call_ollama(prompt):
-    return _call_ollama(
-        ANALYST_MODEL,
-        prompt,
-        num_ctx=ANALYST_NUM_CTX,
-    )
+from paper_agent.llm.provider import call_model
 
 
 def translate_analysis(analysis):
@@ -68,11 +56,11 @@ Limitations:
 {analysis.get("limitations", "")}
 """
 
-    result = call_ollama(prompt)
+    result = call_model(prompt)
 
     if not isinstance(result, dict):
         raise ValueError(
-            "Qwen returned a non-dictionary translation"
+            "Translator returned a non-dictionary result"
         )
 
     required_fields = [

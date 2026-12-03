@@ -78,7 +78,7 @@ def test_confused_agent_still_searches_every_source(tmp_path, monkeypatch):
         agent_module, "get_connection", lambda: sqlite3.connect(db_path)
     )
     monkeypatch.setattr(
-        agent_module, "call_ollama", lambda *args, **kwargs: "not sure"
+        agent_module, "call_model", lambda *args, **kwargs: "not sure"
     )
     monkeypatch.setattr(
         agent_module, "fetch_arxiv", lambda: [_paper("arxiv", "1", "A")]

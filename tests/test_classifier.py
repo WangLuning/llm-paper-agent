@@ -7,12 +7,12 @@ def test_classify_paper_returns_valid_result(monkeypatch):
         "topics": ["LLM", "agents"],
     }
 
-    def fake_call_ollama(prompt):
+    def fake_call_model(prompt, *, classifier):
         return expected
 
     monkeypatch.setattr(
-        "paper_agent.filtering.classifier.call_ollama",
-        fake_call_ollama,
+        "paper_agent.filtering.classifier.call_model",
+        fake_call_model,
     )
 
     paper = {
@@ -29,14 +29,14 @@ def test_classify_paper_returns_valid_result(monkeypatch):
 
 
 def test_classify_paper_rejects_invalid_result(monkeypatch):
-    def fake_call_ollama(prompt):
+    def fake_call_model(prompt, *, classifier):
         return {
             "relevant": True,
         }
 
     monkeypatch.setattr(
-        "paper_agent.filtering.classifier.call_ollama",
-        fake_call_ollama,
+        "paper_agent.filtering.classifier.call_model",
+        fake_call_model,
     )
 
     paper = {
@@ -56,15 +56,15 @@ def test_classify_paper_rejects_invalid_result(monkeypatch):
         )
 
 def test_classify_paper_can_reject_domain_application(monkeypatch):
-    def fake_call_ollama(prompt):
+    def fake_call_model(prompt, *, classifier):
         return {
             "relevant": False,
             "topics": [],
         }
 
     monkeypatch.setattr(
-        "paper_agent.filtering.classifier.call_ollama",
-        fake_call_ollama,
+        "paper_agent.filtering.classifier.call_model",
+        fake_call_model,
     )
 
     paper = {

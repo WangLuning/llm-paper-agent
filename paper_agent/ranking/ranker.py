@@ -5,6 +5,7 @@ from paper_agent.config import RESEARCH_INTERESTS
 
 # Keyed by the RESEARCH_INTERESTS labels the classifier is told to use.
 RESEARCH_INTEREST_WEIGHTS = {
+    "agent skills": 50,
     "agentic search": 5,
     "LLM agents": 4,
     "LLM inference": 4,

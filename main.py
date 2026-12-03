@@ -1,10 +1,13 @@
 import argparse
+import os
 
 from paper_agent.config import (
-    ANALYST_MODEL,
-    CLASSIFIER_MODEL,
+    LLM_PROVIDERS,
     MAX_DIRECT_TOKENS,
+    get_llm_models,
+    get_llm_provider,
 )
+from paper_agent.llm.provider import get_openai_api_key
 
 from paper_agent.sources.arxiv import fetch_arxiv
 from paper_agent.sources.huggingface import fetch_huggingface
@@ -86,8 +89,9 @@ def pipeline_main():
 
     print()
     print(f"Found {len(papers)} candidate papers")
-    print(f"Classifier: {CLASSIFIER_MODEL}")
-    print(f"Analyst: {ANALYST_MODEL}")
+    classifier_model, analyst_model = get_llm_models(get_llm_provider())
+    print(f"Classifier: {classifier_model}")
+    print(f"Analyst: {analyst_model}")
     print()
 
     relevant_papers = []
@@ -124,7 +128,7 @@ def pipeline_main():
 
             print(
                 f"[{index}/{len(papers)}] "
-                f"[4B] Classifying: {paper['title']}"
+                f"Classifying: {paper['title']}"
             )
 
             try:
@@ -155,7 +159,7 @@ def pipeline_main():
             print("  [NO] Not relevant")
             continue
 
-        print("  [YES] LLM relevant")
+        print("  [YES] Relevant to agent skills")
 
         relevant_papers.append(paper)
 
@@ -183,7 +187,7 @@ def pipeline_main():
     )
 
     print(
-        f"LLM-related papers: "
+        f"Papers relevant to agent skills: "
         f"{len(relevant_papers)}"
     )
 
@@ -213,7 +217,7 @@ def analyze_rank_and_report(connection, relevant_papers):
 
     print()
     print("=" * 80)
-    print("Starting 8B analysis")
+    print("Starting paper analysis")
     print("=" * 80)
     print()
 
@@ -234,7 +238,7 @@ def analyze_rank_and_report(connection, relevant_papers):
 
             print(
                 f"[{index}/{len(relevant_papers)}] "
-                f"[8B CACHED] {paper['title']}"
+                f"[CACHED] {paper['title']}"
             )
 
             continue
@@ -243,7 +247,7 @@ def analyze_rank_and_report(connection, relevant_papers):
 
         print(
             f"[{index}/{len(relevant_papers)}] "
-            f"[8B] Analyzing: {paper['title']}"
+            f"Analyzing: {paper['title']}"
         )
 
                 # Get source content
@@ -346,7 +350,7 @@ def analyze_rank_and_report(connection, relevant_papers):
                 f"{MAX_DIRECT_TOKENS:,} tokens"
             )
 
-        # Analyze with Qwen 8B
+        # Analyze with the configured analyst model.
         max_attempts = 2
         analysis = None
 
@@ -614,11 +618,26 @@ def main():
 
     parser.add_argument(
         "--goal",
-        default="Find the most important recent LLM Agent research",
+        default="Find the most important recent research on reusable LLM agent skills",
         help="Research goal for agent mode",
     )
 
+    parser.add_argument(
+        "--provider",
+        choices=LLM_PROVIDERS,
+        help="Override PAPER_AGENT_PROVIDER for this run",
+    )
     args = parser.parse_args()
+
+    if args.provider is not None:
+        os.environ["PAPER_AGENT_PROVIDER"] = args.provider
+    try:
+        provider = get_llm_provider()
+        if provider == "openai":
+            get_openai_api_key()
+    except ValueError as error:
+        parser.error(str(error))
+    print(f"LLM provider: {provider}")
 
     if args.mode == "pipeline":
 

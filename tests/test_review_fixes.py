@@ -114,13 +114,13 @@ def test_unrelated_topics_score_zero():
 def test_classifier_prompt_lists_interest_labels(monkeypatch):
     prompts = []
 
-    def fake_call_ollama(prompt):
+    def fake_call_model(prompt, *, classifier):
         prompts.append(prompt)
         return {"relevant": True, "topics": ["MCP"]}
 
     monkeypatch.setattr(
-        "paper_agent.filtering.classifier.call_ollama",
-        fake_call_ollama,
+        "paper_agent.filtering.classifier.call_model",
+        fake_call_model,
     )
 
     classify_paper({"title": "t", "summary": "s"})

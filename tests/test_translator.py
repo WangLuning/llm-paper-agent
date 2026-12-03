@@ -12,12 +12,12 @@ def test_translate_analysis(monkeypatch):
         "limitations": "需要更多实验验证。",
     }
 
-    def fake_call_ollama(prompt):
+    def fake_call_model(prompt):
         return expected
 
     monkeypatch.setattr(
-        "paper_agent.reporting.translator.call_ollama",
-        fake_call_ollama,
+        "paper_agent.reporting.translator.call_model",
+        fake_call_model,
     )
 
     analysis = {

@@ -1,9 +1,7 @@
 from paper_agent.config import (
-    CLASSIFIER_MODEL,
-    CLASSIFIER_NUM_CTX,
     RESEARCH_INTERESTS,
 )
-from paper_agent.llm.ollama import call_ollama as _call_ollama
+from paper_agent.llm.provider import call_model
 
 
 # Anthropic posts have no abstract; classify on the
@@ -22,14 +20,6 @@ def get_classification_text(paper):
     ]
 
 
-def call_ollama(prompt):
-    return _call_ollama(
-        CLASSIFIER_MODEL,
-        prompt,
-        num_ctx=CLASSIFIER_NUM_CTX,
-    )
-
-
 def classify_paper(paper):
     topic_labels = "\n".join(
         f"- {label}"
@@ -39,41 +29,24 @@ def classify_paper(paper):
     prompt = f"""
 You are a paper relevance classifier.
 
-The paper is relevant ONLY if its main research contribution is about improving, understanding, evaluating, or building LLMs or LLM-based agent systems themselves.
+Mark a paper relevant only if its main contribution advances or evaluates
+reusable skills for LLM agents, or directly advances infrastructure for
+building, discovering, executing, or evaluating those skills.
 
-Relevant areas include:
+A reusable skill is a procedure or workflow an agent can select and apply
+across tasks. It can be stored as instructions (such as SKILL.md), code,
+tool workflows, a skill library, or procedural memory. Include meaningful
+work on acquiring, composing, transferring, and evaluating such skills.
+The abstract needs to describe the contribution even if it uses different terms.
+Use "agent skills" whenever reusable skills are central to the contribution.
 
-- LLM architectures and training
-- LLM reasoning
-- LLM agents and agent architectures
-- agent memory and context management
-- agent planning and tool use
-- agent training and reinforcement learning
-- agent evaluation and benchmarks
-- RAG methods
-- long-context LLMs
-- LLM inference and efficiency
-- multimodal LLMs / VLMs
-- LLM alignment and safety
-- agent security
-- language model systems
-- agent orchestration, harnesses, and MCP
-
-IMPORTANT:
-Using an LLM or an agent to solve a problem in another field does NOT make the paper relevant.
-
-For example, papers that mainly use LLMs or agents for:
-- biology or medicine
-- chemistry or drug discovery
-- materials science
-- finance
-- robotics
-- other domain-specific applications
-
-are NOT relevant unless the paper also introduces a substantial new method for LLMs or agent systems themselves.
-
-Ask:
-"Is the LLM or agent itself the main research subject or methodological contribution?"
+Reject domain-specific applications, datasets, and evaluations in medicine,
+healthcare, humanities, social science, and other fields when the main
+contribution is to that field. A domain can serve as a testbed for a reusable
+agent-skill method if the abstract describes the method and how it generalizes.
+Reject generic tool use, generic LLM benchmarks, and papers on human skills
+or broad model capabilities unless they meet the reusable-agent-skill criteria.
+If the title and abstract give insufficient evidence, return false.
 
 Paper title:
 {paper["title"]}
@@ -91,7 +64,7 @@ Return ONLY valid JSON with exactly these two fields:
 
 {{
   "relevant": true,
-  "topics": ["LLM agents"]
+  "topics": ["agent skills"]
 }}
 
 If the paper is not relevant:
@@ -104,11 +77,11 @@ If the paper is not relevant:
 Do not include any other fields.
 """
 
-    result = call_ollama(prompt)
+    result = call_model(prompt, classifier=True)
 
     if not isinstance(result, dict):
         raise ValueError(
-            "Qwen returned a non-dictionary result"
+            "Classifier returned a non-dictionary result"
         )
 
     required_fields = [
@@ -124,11 +97,15 @@ Do not include any other fields.
 
     if missing_fields:
         raise ValueError(
-            f"Qwen response missing fields: "
+            f"Classifier response missing fields: "
             f"{missing_fields}"
         )
 
-    return {
-        "relevant": bool(result["relevant"]),
-        "topics": result["topics"],
-    }
+    relevant = result["relevant"]
+    topics = result["topics"]
+    if type(relevant) is not bool or not isinstance(topics, list) or not all(
+        isinstance(topic, str) for topic in topics
+    ):
+        raise ValueError("Classifier must return a boolean and a list of topic labels")
+
+    return {"relevant": relevant, "topics": topics if relevant else []}

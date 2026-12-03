@@ -1,7 +1,6 @@
 import re
 
-from paper_agent.config import ANALYST_MODEL, ANALYST_NUM_CTX
-from paper_agent.llm.ollama import call_ollama
+from paper_agent.llm.provider import call_model
 
 from paper_agent.sources.anthropic import (
     fetch_anthropic,
@@ -163,12 +162,7 @@ Do not add punctuation.
 Do not add any other text.
 """
 
-        result = call_ollama(
-            ANALYST_MODEL,
-            prompt,
-            json_mode=False,
-            num_ctx=ANALYST_NUM_CTX,
-        )
+        result = call_model(prompt, json_mode=False)
 
         return parse_action(result)
 
@@ -318,7 +312,7 @@ Do not add any other text.
             db.close()
 
         print(
-            f"Relevant after 4B filter: "
+            f"Relevant after classification: "
             f"{len(relevant_papers)}"
         )
 

@@ -57,6 +57,8 @@ def test_stop_allowed_after_required_searches():
     agent = ResearchAgent("goal")
     agent.state.searched.update(["SEARCH_ARXIV", "SEARCH_ANTHROPIC"])
 
+    assert agent.choose_action("STOP")[0] == "SEARCH_OPENAI"
+    agent.state.searched.add("SEARCH_OPENAI")
     assert agent.choose_action("STOP") == ("STOP", None)
 
 
@@ -93,6 +95,9 @@ def test_confused_agent_still_searches_every_source(tmp_path, monkeypatch):
         agent_module, "prepare_anthropic_posts", lambda db, posts: posts
     )
     monkeypatch.setattr(
+        agent_module, "prepare_openai_posts", lambda db: [_paper("openai", "4", "D")]
+    )
+    monkeypatch.setattr(
         agent_module,
         "classify_paper",
         lambda paper: {"relevant": paper["title"] != "B", "topics": ["MCP"]},
@@ -104,8 +109,9 @@ def test_confused_agent_still_searches_every_source(tmp_path, monkeypatch):
         "SEARCH_ARXIV",
         "SEARCH_ANTHROPIC",
         "SEARCH_HUGGINGFACE",
+        "SEARCH_OPENAI",
     }
-    assert [p["title"] for p in state.relevant_papers] == ["A", "C"]
+    assert [p["title"] for p in state.relevant_papers] == ["A", "C", "D"]
 
     # Findings sent back to the model stay compact.
     for finding in state.findings:
@@ -114,7 +120,7 @@ def test_confused_agent_still_searches_every_source(tmp_path, monkeypatch):
 
     # Papers are saved so the report stage can find them.
     connection = sqlite3.connect(db_path)
-    assert connection.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 3
+    assert connection.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 4
 
 
 # --- Atomic PDF downloads --------------------------------------------

@@ -9,6 +9,9 @@ from paper_agent.config import (
 )
 from paper_agent.llm.provider import get_openai_api_key
 
+from paper_agent.sources.openai import prepare_openai_posts
+from paper_agent.sources.youtube import fetch_youtube_videos
+
 from paper_agent.sources.arxiv import fetch_arxiv
 from paper_agent.sources.huggingface import fetch_huggingface
 from paper_agent.sources.anthropic import (
@@ -78,6 +81,7 @@ def pipeline_main():
     )
 
     papers.extend(anthropic_posts)
+    papers.extend(prepare_openai_posts(connection))
 
     before_dedup = len(papers)
 
@@ -504,9 +508,12 @@ def analyze_rank_and_report(connection, relevant_papers):
     # English report
     # ---------------------------------------------------------
 
+    videos = fetch_youtube_videos(connection)
+
     english_report = generate_report(
         ranked_papers,
         language="en",
+        videos=videos,
     )
 
     print(
@@ -595,6 +602,7 @@ def analyze_rank_and_report(connection, relevant_papers):
     chinese_report = generate_report(
         chinese_papers,
         language="zh",
+        videos=videos,
     )
 
     print(

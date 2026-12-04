@@ -6,6 +6,7 @@ from paper_agent.sources.anthropic import (
     fetch_anthropic,
     prepare_anthropic_posts,
 )
+from paper_agent.sources.openai import prepare_openai_posts
 from paper_agent.sources.arxiv import fetch_arxiv
 from paper_agent.sources.huggingface import fetch_huggingface
 from paper_agent.filtering.classifier import classify_paper
@@ -26,6 +27,7 @@ from paper_agent.dedup.deduplicator import (
 SEARCH_ACTIONS = [
     "SEARCH_ARXIV",
     "SEARCH_ANTHROPIC",
+    "SEARCH_OPENAI",
     "SEARCH_HUGGINGFACE",
 ]
 
@@ -35,6 +37,7 @@ ALLOWED_ACTIONS = set(SEARCH_ACTIONS) | {"STOP"}
 REQUIRED_BEFORE_STOP = [
     "SEARCH_ARXIV",
     "SEARCH_ANTHROPIC",
+    "SEARCH_OPENAI",
 ]
 
 MAX_STEPS = 5
@@ -86,6 +89,7 @@ class ResearchAgent:
         self.tools = {
             "SEARCH_ARXIV": self.search_arxiv,
             "SEARCH_ANTHROPIC": self.search_anthropic,
+            "SEARCH_OPENAI": prepare_openai_posts,
             "SEARCH_HUGGINGFACE": self.search_huggingface,
         }
 
@@ -147,6 +151,7 @@ Allowed actions:
 
 SEARCH_ARXIV
 SEARCH_ANTHROPIC
+SEARCH_OPENAI
 SEARCH_HUGGINGFACE
 STOP
 

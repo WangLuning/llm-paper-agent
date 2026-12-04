@@ -6,21 +6,21 @@ The pipeline runs on your machine and caches results in SQLite. Inference can us
 
 ## Features
 
-- **Three sources:** arXiv, Hugging Face Daily Papers, and the Anthropic Engineering blog
+- **Sources:** arXiv, Hugging Face Daily Papers, [Anthropic Research](https://www.anthropic.com/research), [Anthropic Engineering](https://www.anthropic.com/engineering), and the [OpenAI News RSS feed](https://openai.com/news/rss.xml)
 - **Cross-source deduplication** by normalized arXiv ID
 - **Two-model design:** a classifier screens for relevance and an analyst reads the full paper
-- **Full-text analysis** of arXiv PDFs and Anthropic articles
+- **Full-text analysis** of arXiv PDFs and OpenAI and Anthropic articles
 - **Ranking** by the analyst's importance score plus weights for your research interests
-- **Reports** in English and Simplified Chinese
+- **Reports** in English and Simplified Chinese with Feeds & Articles and Videos tabs. The Videos tab checks YouTube uploads from OpenAI, Anthropic, Google DeepMind, AI Engineer, Matt Pocock, and Stanford Engineering for agentic search and AI topics. Videos must have been uploaded in the past 14 days, be in English or Chinese, and meet one popularity threshold (10,000 subscribers, 10,000 views, or 500 likes). Optional `YOUTUBE_API_KEY` enables current subscriber and like counts and published audio-language metadata. The public-feed fallback uses visible views, verified subscriber lower bounds, and language inferred from metadata. The OpenAI video screen requires a concrete engineering takeaway from the available description, chapters, or transcript and caches its decision. For a publisher-provided transcript, set `VIDEO_TRANSCRIPT_DIR` to a directory with UTF-8 files named `<YouTube video ID>.txt`.
 - **SQLite caching** of fetches, classifications, analyses, and translations
 - **Daily scheduling** on Windows via Task Scheduler
 
 ## How it works
 
 ```text
-  arXiv      Hugging Face      Anthropic Engineering
-    │              │                    │
-    └──────────────┼────────────────────┘
+  arXiv    Hugging Face    Anthropic    OpenAI
+    │            │             │          │
+    └────────────┴─┬───────────┴──────────┘
                    ▼
             Deduplicate by arXiv ID
                    ▼
@@ -97,7 +97,7 @@ As an experiment, the model can also decide which sources to search:
 python main.py --mode agent --goal "Find the most important recent LLM agent research"
 ```
 
-The agent picks one source per step, for up to 5 steps. It must search arXiv and Anthropic before it is allowed to stop, and unreadable or repeated choices fall back to the next unsearched source. Its relevant papers then go through the same analysis, ranking, and report steps as the pipeline.
+The agent picks one source per step, for up to 5 steps. It must search arXiv, Anthropic, and OpenAI before it is allowed to stop, and unreadable or repeated choices fall back to the next unsearched source. Its relevant papers then go through the same analysis, ranking, and report steps as the pipeline.
 
 The pipeline is the recommended mode: it always covers every source, so results are predictable.
 
@@ -141,7 +141,7 @@ Qwen uses `papers.db`. Each OpenAI model pair uses its own `papers-openai-<id>.d
 Cached results are reused automatically:
 
 - Re-analyzing a paper clears its old translation.
-- Anthropic articles are only downloaded again when the article text is still needed.
+- OpenAI and Anthropic articles are only downloaded again when the article text is still needed.
 - PDFs are kept in `pdfs/`. An incomplete download is never cached, and a PDF that can't be read is deleted so it is downloaded again on the next run.
 
 To redo one stage, delete the matching rows from the database. To re-analyze everything, increase `ANALYSIS_VERSION`.
@@ -174,7 +174,7 @@ llm-paper-agent/
 ├── paper_agent/
 │   ├── config.py            # All settings
 │   ├── agent.py             # Agent mode
-│   ├── sources/             # arXiv, Hugging Face, Anthropic fetchers
+│   ├── sources/             # arXiv, Hugging Face, Anthropic, and OpenAI fetchers
 │   ├── dedup/               # Cross-source deduplication
 │   ├── filtering/           # Relevance classifier
 │   ├── pdf/                 # PDF download, text extraction, token counting

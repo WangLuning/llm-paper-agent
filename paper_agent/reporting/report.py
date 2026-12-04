@@ -46,10 +46,54 @@ def _importance_stars(importance):
     )
 
 
+def _render_videos(videos, language):
+    heading = "近期视频" if language == "zh" else "Recent videos"
+    if not videos:
+        message = (
+            "近期没有符合条件的视频。"
+            if language == "zh"
+            else "No recent videos matched the filters."
+        )
+        return f'<section class="landscape"><h2>{heading}</h2><p>{message}</p></section>'
+
+    rows = []
+    for video in videos:
+        video_id = escape(video["id"], quote=True)
+        title = escape(video["title"])
+        details = escape(video["channel"])
+        published = video.get("published")
+        if published:
+            details += " · " + escape(published[:10])
+        for field, english, chinese in (
+            ("subscribers", "subscribers", "订阅者"),
+            ("views", "views", "次观看"),
+            ("likes", "likes", "次点赞"),
+        ):
+            count = video.get(field)
+            if count:
+                label = chinese if language == "zh" else english
+                prefix = "≥" if field == "subscribers" and not video.get("subscriber_count_live") else ""
+                details += f" · {prefix}{count:,} {label}"
+        if not video.get("language_verified"):
+            details += " · 语言根据标题或描述推断" if language == "zh" else " · Language inferred from metadata"
+        why = video.get(f"why_{language}")
+        why_label = "推荐理由" if language == "zh" else "Why watch"
+        takeaway = f"<p><strong>{why_label}:</strong> {escape(why)}</p>" if why else ""
+        rows.append(f'''
+            <li><a href="https://www.youtube.com/watch?v={video_id}">{title}</a>
+                <div class="muted">{details}</div>
+                {takeaway}
+            </li>
+        ''')
+    return f'<section class="landscape"><h2>{heading}</h2><ul>{"".join(rows)}</ul></section>'
+
+
 def generate_report(
     papers,
     output_dir="reports",
     language="en",
+    *,
+    videos=(),
 ):
     """
     Generate an HTML research digest.
@@ -93,6 +137,10 @@ def generate_report(
         subtitle = f"Generated: {today}"
         total_label = "Total papers"
 
+
+    feeds_label = "资讯与文章" if language == "zh" else "Feeds & Articles"
+    videos_label = "视频" if language == "zh" else "Videos"
+    sections_label = "报告分区" if language == "zh" else "Report sections"
 
     topic_counts = Counter()
 
@@ -528,6 +576,30 @@ def generate_report(
 
         }}
 
+        .report-nav {{
+            display: flex;
+            gap: 8px;
+            margin: 0 0 18px;
+        }}
+
+        .report-nav button {{
+            font: inherit;
+            padding: 8px 14px;
+            border: 1px solid #64748b;
+            border-radius: 6px;
+            background: transparent;
+            color: inherit;
+            cursor: pointer;
+        }}
+
+        .report-nav button[aria-pressed="true"] {{
+            background: #1d4ed8;
+            border-color: #1d4ed8;
+            color: #fff;
+        }}
+
+        #videos li + li {{ margin-top: 12px; }}
+
     </style>
 
 </head>
@@ -548,6 +620,12 @@ def generate_report(
 
         </header>
 
+        <nav class="report-nav" aria-label="{escape(sections_label)}">
+            <button type="button" aria-controls="feeds" aria-pressed="true">{escape(feeds_label)}</button>
+            <button type="button" aria-controls="videos" aria-pressed="false">{escape(videos_label)}</button>
+        </nav>
+
+        <section id="feeds" aria-label="{escape(feeds_label)}">
         <section class="landscape">
 
             <h2>
@@ -584,8 +662,28 @@ def generate_report(
         </section>
 
         {"".join(cards)}
+        </section>
+
+        <section id="videos" aria-label="{escape(videos_label)}">
+            {_render_videos(videos, language)}
+        </section>
 
     </main>
+
+    <script>
+        const sectionButtons = document.querySelectorAll(".report-nav button");
+        function showSection(selected) {{
+            for (const button of sectionButtons) {{
+                const active = button === selected;
+                button.setAttribute("aria-pressed", String(active));
+                document.getElementById(button.getAttribute("aria-controls")).hidden = !active;
+            }}
+        }}
+        for (const button of sectionButtons) {{
+            button.addEventListener("click", () => showSection(button));
+        }}
+        showSection(sectionButtons[0]);
+    </script>
 
 </body>
 
